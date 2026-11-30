@@ -8,7 +8,7 @@ The bank is a pilot draft; expert beta values are not empirical parameters.
 1. Use a dedicated Supabase project, preferably an institutionally approved EU
    region. In SQL Editor run supabase/setup_course_cat.sql once. The tables
    use a tt_cat_ prefix. Do not run destructive migrations on existing data.
-2. Deploy main. For databases created with the earlier four-option constraint, run supabase/allow_five_options.sql once (already applied in the FLAPS project).
+2. Before deploying main, run supabase/course_cat_v24.sql once after the base setup. For older four-option databases, also run supabase/allow_five_options.sql once. Both migrations have already been applied to the FLAPS project.
 3. Add these Streamlit secrets via the app settings, never commit them:
 
     SUPABASE_URL = "https://YOUR-PROJECT.supabase.co"
@@ -19,46 +19,54 @@ The bank is a pilot draft; expert beta values are not empirical parameters.
     TT_CAT_ROUND = "HS26-Runde-1"
 
 A legacy service_role JWT also works, but keep it server-only. No client-side
-access to the four database tables is granted. Do not use a service key from a
+access to the database tables is granted. Do not use a service key from a
 project containing unrelated sensitive data. No OpenAI key is needed.
 
 ## Student experience
 
-- Generated pseudonym and high-entropy recovery code; no email/name/student ID.
-- Twenty items, exactly two from each lecture. Routing covers each lecture once,
-  then near-information-optimal random selection with 20% exploratory sampling.
-- Each response and the currently administered item are persisted. Tests resume
-  after login using the recovery code. The response stores its original option
-  ID, display order, beta, timing, selection rule, pre/post ability, posterior SD.
-- EAP with standard normal prior; the item parameters are frozen for the
-  duration of the attempt.
-- Practice gives feedback immediately. Ranked mode gives feedback at the end
-  and excludes previously answered items. One ranked attempt per pseudonym per
-  round; best score across rounds with the same bank/parameter version.
-- Score = round(500 + 100 * EAP). Identical rounded scores have tied rank.
-  These scores are educational and provisional, not grades or validated norms.
-  The fixed test length and blueprint improve comparability but cannot ensure
-  validity; estimated uncertainty is still meaningful.
-- The bank limits how often a learner can compete with unseen items. Add reviewed items for additional rounds. A modified bank changes its hash and creates a separate score comparison group. Earlier attempts retain their original bank, and revised versions of previously encountered items are treated as seen for ranked selection. Keep TT_CAT_CALIBRATION_VERSION=expert-v1 until a calibration for the active bank has been reviewed; do not transfer old item parameters automatically.
+- Optional nickname, generated fallback pseudonym and recovery code. No names,
+  email addresses or student IDs. Administrators can erase the nickname and hide
+  the profile from the leaderboard without deleting response data.
+- Local practice: all 110 items, without repetition in a single pass. Restart
+  any time; no persistent data. Connected practice: all 110 items, saved progress
+  and immediate feedback. Existing shorter attempts retain their original length.
+- Competition: 20 adaptive items (two per lecture), feedback at the end, repeat
+  attempts allowed. The best score per participant is displayed within the
+  current bank/calibration/round. Previously seen items are preferred less, not
+  excluded. Scores may reflect practice and memorisation, not just ability.
+- Optional calibration round: 20 randomly selected previously unseen items
+  (two per lecture), once per bank per participant; no individual solutions.
+  Prefer this round before practice. Participation and response storage are
+  voluntary. Each response and pending item are persisted server-side.
+- EAP with N(0,1) prior. Parameters and test length remain fixed within attempts.
+  Score = round(500 + 100 * EAP), not a grade or validated norm.
 
 ## Calibration
 
-Open the lecturer panel after signing in and enter TT_CAT_ADMIN_CODE.
-Download the response-level CSV; review item counts, correct/incorrect counts
-and candidate estimates. The candidate fit uses only first ranked attempts
-and excludes previous exposure to the same item. It fits a regularized 1PL
-marginal maximum-likelihood model using a fixed N(0,1) latent distribution;
-missing-by-design entries contribute no likelihood. Each item needs at least
-30 observations, including at least five correct and five incorrect, and the
-person-item incidence graph must be connected. These are minimum pilot rules,
-not a sufficient sample-size determination.
+Open the lecturer panel and enter TT_CAT_ADMIN_CODE. The dashboard refreshes
+automatically every 60 seconds during the active authenticated admin session
+and whenever opened. New data trigger a regularized 1PL MML re-estimation
+using the accumulated sample; no background worker runs when the admin
+session is closed. An explicit refresh is also available.
 
-The model is NOT validated automatically; review model fit, dimensionality,
-local dependence, DIF, standard errors, population assumptions, and anchor
-linking before releasing a parameter set. Save a reviewed version in the admin
-panel and set TT_CAT_CALIBRATION_VERSION to its generated name in Streamlit
-secrets. Set a new TT_CAT_ROUND. Old results remain separate, and historical
-attempts use their frozen calibration. No 2PL/3PL fit or automated DIF tests yet.
+Choose dedicated calibration rounds (recommended), or first ranked attempts
+(exploratory). The estimator excludes repeated exposures and uses only the
+first eligible attempt per participant, with prior answered equivalents from
+older banks excluded. The model uses a fixed N(0,1) latent distribution and
+a weak penalty towards expert beta values. Missing-by-design entries contribute
+no likelihood. Provisional estimates are shown as soon as suitable data exist;
+unobserved items retain expert values. No provisional estimates are activated
+automatically.
+
+A version can be saved only when each item has at least 30 eligible answers
+including at least five correct and five incorrect, and the incidence design
+is connected. These are pilot safeguards, not proof of psychometric adequacy.
+Review dimensionality, item/model fit, local dependence, DIF, uncertainty,
+sampling and scale linking outside this preliminary estimator before approval.
+The lecturer can then save and activate a new version in the app. Active
+versions are stored per bank in Supabase; no secrets edit is required.
+Each new calibration gets a separate leaderboard and existing attempts retain
+their original version. The Rasch CML test in module 10 is a separate simulation.
 
 ## Security and deployment limitations
 
