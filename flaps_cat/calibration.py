@@ -1,6 +1,5 @@
 """Regularized marginal ML (1PL) candidate estimates; not automatic validation."""
 import numpy as np
-from collections import defaultdict
 
 def calibrate(items, rows, min_n=30, min_outcome=5, eligible_mode="ranked"):
     if eligible_mode not in ("ranked","calibration"):
@@ -31,10 +30,15 @@ def calibrate(items, rows, min_n=30, min_outcome=5, eligible_mode="ranked"):
     diagnostics=[{"Item":k,"VL":items[j]["lecture"],"n":int(n[j]),"richtig":int(correct[j]),
                   "falsch":int(n[j]-correct[j]),"p":float(correct[j]/n[j]) if n[j] else None,
                   "beta_expert":float(original[j])} for j,k in enumerate(ids)]
+    ready=(n>=min_n)&(correct>=min_outcome)&((n-correct)>=min_outcome)
+    for j,d in enumerate(diagnostics):
+        d["beta_provisional"]=None
+        d["beta_candidate"]=None
+        d["delta"]=None
     def unavailable(message):
-        return {"diagnostics":diagnostics,"parameters":None,"message":message}
-    if np.any((n<min_n)|(correct<min_outcome)|((n-correct)<min_outcome)):
-        return unavailable(f"Nicht genügend Kalibrierungsdaten: je Item mindestens {min_n} Erstbearbeitungen im ersten geeigneten Test, davon mindestens {min_outcome} richtige und falsche Antworten. Diese Grenzen sind Pilotregeln, keine Validitätsgarantie.")
+        return {"diagnostics":diagnostics,"parameters":None,"provisional_parameters":None,"message":message,"people":len(people)}
+    if not len(people):
+        return unavailable("Noch keine geeigneten Erstbearbeitungen. Alle aktiven Parameter bleiben auf ihrer bisherigen Skala.")
     # Require a connected person-item incidence design.
     adjacency=mask.astype(int).T @ mask.astype(int)
     reachable={0}
@@ -43,8 +47,9 @@ def calibrate(items, rows, min_n=30, min_outcome=5, eligible_mode="ranked"):
         if expanded==reachable:
             break
         reachable=expanded
-    if len(reachable)!=len(ids):
-        return unavailable("Das Person-Item-Design ist nicht verbunden; gemeinsame Skala nicht hinreichend abgesichert.")
+    connected=len(reachable)==len(ids)
+    # Early estimates are regularized toward expert values, not released automatically.
+    # The population prior anchors the provisional scale; disconnected data are explicitly flagged.
     # Gauss-grid integration under N(0,1). Missing-by-design entries contribute no likelihood.
     grid=np.linspace(-5.,5.,201)
     prior=-.5*grid**2
@@ -75,8 +80,21 @@ def calibrate(items, rows, min_n=30, min_outcome=5, eligible_mode="ranked"):
         b=bnew
     if not converged or not np.all(np.isfinite(b)):
         return unavailable("EM nicht konvergiert; keine Kandidaten freigeben.")
+    releasable=bool(ready.all() and connected)
     for j,d in enumerate(diagnostics):
-        d["beta_candidate"]=round(float(b[j]),4)
-        d["delta"]=round(float(b[j]-original[j]),4)
-    return {"diagnostics":diagnostics,"parameters":{k:float(b[j]) for j,k in enumerate(ids)},
-            "message":f"Regularisierte 1PL-MML-Kandidatenschätzung ({eligible_mode}) mit fixierter N(0,1)-Personenverteilung; {len(people)} Personen. Vor Freigabe Modellfit, Unsicherheit, Dimensionalität, lokale Abhängigkeit, Stichprobeneffekte und Skalenvergleich prüfen. Kein Andersen-CML-Test."}
+        # Do not label the expert prior as an empirical estimate when no data exist.
+        if n[j]:
+            d["beta_provisional"]=round(float(b[j]),4)
+            d["delta"]=round(float(b[j]-original[j]),4)
+        if releasable:
+            d["beta_candidate"]=round(float(b[j]),4)
+    provisional={k:float(b[j]) for j,k in enumerate(ids)}
+    msg=f"Regularisierte 1PL-MML-Schätzung ({eligible_mode}), fixierte N(0,1)-Personenverteilung, {len(people)} Personen. "
+    if not releasable:
+        msg+=f"Vorläufig: {int(ready.sum())}/{len(ids)} Items erfüllen die Mindestdaten ({min_n} Antworten, je {min_outcome} richtige und falsche); "
+        msg+=("Design verbunden. " if connected else "Design noch nicht vollständig verbunden. ")
+        msg+="Keine Freigabe möglich. Wenig beobachtete Items werden stark durch die A-priori-Information und Modellannahmen beeinflusst; unbeobachtete Items behalten den Expertenwert."
+    else:
+        msg+="Mindestdaten und verbundenes Design erreicht. Vor Freigabe Modellfit, Unsicherheit, Dimensionalität, lokale Abhängigkeit, DIF, Stichprobeneffekte und Skalenvergleich prüfen. Kein Andersen-CML-Test."
+    return {"diagnostics":diagnostics,"parameters":provisional if releasable else None,
+            "provisional_parameters":provisional,"message":msg,"people":len(people)}
