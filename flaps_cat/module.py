@@ -22,8 +22,8 @@ import streamlit as st
 from flaps_cat.scoring import estimate_theta_eap
 
 BANK_DIR = Path(__file__).resolve().parents[1] / "data"
-BANK_PATH = BANK_DIR / "course_items_hs26_v2.json"
-LEGACY_BANK_PATH = BANK_DIR / "course_items_hs26.json"
+BANK_PATH = BANK_DIR / "course_items_hs26_v3.json"
+LEGACY_BANK_PATHS = (BANK_DIR / "course_items_hs26_v2.json", BANK_DIR / "course_items_hs26.json")
 N_ITEMS = 20
 KEY = "tt_cat_"
 
@@ -71,7 +71,7 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 def bank(requested_hash=None):
-    for path in (BANK_PATH, LEGACY_BANK_PATH) if requested_hash else (BANK_PATH,):
+    for path in (BANK_PATH, *LEGACY_BANK_PATHS) if requested_hash else (BANK_PATH,):
         raw = path.read_bytes()
         bank_hash = hashlib.sha256(raw).hexdigest()
         if requested_hash is None or bank_hash == requested_hash:
@@ -81,7 +81,15 @@ def bank(requested_hash=None):
 
 def equivalent_seen(seen):
     """A revised five-option item is not genuinely unseen after its v1 precursor."""
-    return set(seen) | {i.replace("HS26_", "HS26B_", 1) for i in seen if i.startswith("HS26_")} | {i.replace("HS26B_", "HS26_", 1) for i in seen if i.startswith("HS26B_")}
+    prefixes = ("HS26_", "HS26B_", "HS26C_")
+    result = set(seen)
+    for item_id in seen:
+        for prefix in prefixes:
+            if item_id.startswith(prefix):
+                suffix = item_id[len(prefix):]
+                result.update(p + suffix for p in prefixes)
+                break
+    return result
 
 def version_config(bank_hash, items, version=None):
     version = version or setting("TT_CAT_CALIBRATION_VERSION", "expert-v1")
@@ -287,6 +295,8 @@ def run_attempt(attempt, items, bank_hash, player, history):
 
 def render_admin(items, bank_hash):
     from flaps_cat.calibration import calibrate
+    data_key = KEY+"admin_data_"+bank_hash
+    calibration_key = KEY+"calibration_"+bank_hash
     with st.expander("Dozierendenbereich"):
         pw=setting("TT_CAT_ADMIN_CODE")
         entered=st.text_input("Administrationscode",type="password",key=KEY+"admin")
@@ -303,11 +313,11 @@ def render_admin(items, bank_hash):
                       select="attempt_id,item_id,position,lecture,correct,beta,selected_key,displayed_order,theta_before,theta_after,se_after,elapsed_seconds,selection_rule,answered_at",
                       order="answered_at.asc,attempt_id.asc,position.asc")]
             rows.sort(key=lambda r: (r["answered_at"],r["attempt_id"],r["position"]))
-            st.session_state[KEY+"admin_data"]=rows
-            st.session_state[KEY+"calibration"]=calibrate(items,rows)
-        if KEY+"calibration" in st.session_state:
-            result=st.session_state[KEY+"calibration"]
-            st.download_button("Pseudonymisierte Antwortdaten (CSV)",pd.DataFrame(st.session_state[KEY+"admin_data"]).to_csv(index=False).encode(),"tt_cat_responses.csv")
+            st.session_state[data_key]=rows
+            st.session_state[calibration_key]=calibrate(items,rows)
+        if calibration_key in st.session_state:
+            result=st.session_state[calibration_key]
+            st.download_button("Pseudonymisierte Antwortdaten (CSV)",pd.DataFrame(st.session_state[data_key]).to_csv(index=False).encode(),"tt_cat_responses.csv")
             st.dataframe(pd.DataFrame(result["diagnostics"]),hide_index=True,use_container_width=True)
             st.caption(result["message"])
             if result["parameters"] is not None:
@@ -352,7 +362,7 @@ def render_connected():
             if attempt:
                 attempt_items, attempt_hash = bank(attempt["bank_hash"])
                 if attempt_hash != bank_hash:
-                    st.info("Dieser Test wird mit der ursprünglichen Itembank (vier Antwortalternativen) abgeschlossen. Neue Tests verwenden fünf Alternativen.")
+                    st.info("Dieser Test wird mit seiner ursprünglichen Itembank abgeschlossen. Neue Tests verwenden die überarbeitete Itembank.")
                 run_attempt(attempt,attempt_items,attempt_hash,player,history)
                 return
             st.session_state.pop(KEY+"attempt",None)
@@ -450,7 +460,7 @@ def render_offline():
 
 def render():
     st.header("10 · Adaptiver Kompetenztest")
-    st.caption("Testtheorie HS 2026 · 90 Übungsitems · 5 Antwortalternativen · 20 Items pro Runde")
+    st.caption(f"Testtheorie HS 2026 · {len(bank()[0])} Übungsitems · 5 Antwortalternativen · 20 Items pro Runde")
     mode=st.radio("Testumgebung",["Lokal üben","Kursmodus mit Supabase"],horizontal=True,key=KEY+"environment")
     if mode=="Lokal üben":
         render_offline()
