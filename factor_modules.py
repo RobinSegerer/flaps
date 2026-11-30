@@ -115,6 +115,7 @@ def efa_data():
         scales = st.data_editor(pd.DataFrame({'Item':ITEMS,'SD':[1.]*8}),disabled=['Item'],hide_index=True,key='efa_sds')
         sd = scales['SD'].to_numpy(dtype=float)
     if not np.isfinite(sd).all() or np.any(sd<=0):
+        st.session_state.fa_data_invalid=True
         st.error('Alle Standardabweichungen müssen positiv und endlich sein.'); return None
     payload = dict(r=r, covariance=r*np.outer(sd,sd), n=n, manual=manual)
     st.session_state.fa_data_invalid=False
@@ -138,11 +139,10 @@ def module_efa():
     previous = st.session_state.get('efa_previous_matrix')
     st.session_state.efa_previous_matrix = r.copy()
     delta = np.max(np.abs(r-previous)) if previous is not None else 0.
+    st.session_state.pop('efa_change_message', None)
     if delta>1e-12:
         i,j=np.unravel_index(np.argmax(np.abs(r-previous)),r.shape)
-        st.session_state.efa_change_message=f'Matrix aktualisiert: größte Änderung bei {ITEMS[i]} ↔ {ITEMS[j]} von {previous[i,j]:.3f} auf {r[i,j]:.3f}. KMO, Bartlett und PAF wurden neu berechnet; die PAF-Schritte beginnen wieder bei 0.'
-    if st.session_state.get('efa_change_message'):
-        st.success(st.session_state.efa_change_message)
+        st.success(f'Matrix aktualisiert: größte Änderung bei {ITEMS[i]} ↔ {ITEMS[j]} von {previous[i,j]:.3f} auf {r[i,j]:.3f}. KMO, Bartlett und PAF werden neu berechnet; die PAF-Schritte beginnen wieder bei 0.')
     metrics=st.columns(2)
     within_pairs=[(i,j) for i in range(8) for j in range(i+1,8) if i//4==j//4]
     between_pairs=[(i,j) for i in range(8) for j in range(i+1,8) if i//4!=j//4]
@@ -283,8 +283,10 @@ def fit_cfa(covariance, n, description):
         if column not in ['lval','op','rval']:
             estimates[column]=pd.to_numeric(estimates[column],errors='coerce')
     matrices=model.inspect(mode='mx')
-    lam=matrices['Lambda'].loc[ITEMS].to_numpy()
-    phi=matrices['Psi'].to_numpy(); theta=matrices['Theta'].loc[ITEMS,ITEMS].to_numpy()
+    factors=[f'F{i+1}' for i in range(len(model.vars['latent']))]
+    lam=matrices['Lambda'].loc[ITEMS,factors].to_numpy()
+    phi=matrices['Psi'].loc[factors,factors].to_numpy()
+    theta=matrices['Theta'].loc[ITEMS,ITEMS].to_numpy()
     if np.linalg.eigvalsh(phi).min()<=0 or np.linalg.eigvalsh(theta).min()<=1e-8:
         raise ValueError('Unzulässige oder grenzwertige Lösung: Faktor- oder Residualkovarianzmatrix ist nicht positiv definit.')
     discrepancy=np.linalg.slogdet(sigma)[1]+np.trace(np.linalg.solve(sigma,covariance))-np.linalg.slogdet(covariance)[1]-8
