@@ -1,6 +1,6 @@
 # Adaptives Lernen HS26 (Pilot)
 
-Open module 10, "Adaptiver Kompetenztest", in FLAPS. The nine existing modules remain unchanged. The local practice mode works without a database, with session-only scores. The separate original competence test (including its open case studies) is not copied into FLAPS. This additional mode contains 90 single-choice items with five answer alternatives, nine per lecture, including 40 independent transfer exercises. New attempts use course_items_hs26_v2.json. The original 50-item, four-option bank is kept unchanged for resuming earlier attempts.
+Open module 10, "Adaptiver Kompetenztest", in FLAPS. The nine existing modules remain unchanged. The local practice mode works without a database, with session-only scores. The separate original competence test (including its open case studies) is not copied into FLAPS. This additional mode contains 110 single-choice items with five answer alternatives, eleven per lecture, including 20 additional exercises after peer review. New attempts use course_items_hs26_v3.json. Both preceding banks (50 four-option items and 90 five-option items) remain unchanged for resuming earlier attempts.
 The bank is a pilot draft; expert beta values are not empirical parameters.
 
 ## Setup (before exposing the course to students)
@@ -39,7 +39,7 @@ project containing unrelated sensitive data. No OpenAI key is needed.
   These scores are educational and provisional, not grades or validated norms.
   The fixed test length and blueprint improve comparability but cannot ensure
   validity; estimated uncertainty is still meaningful.
-- The bank limits how often a learner can compete with unseen items. Add reviewed items for additional rounds. A modified bank changes its hash and creates a separate score comparison group. Earlier four-option attempts retain their original bank, and revised versions of previously encountered items are treated as seen for ranked selection. Keep TT_CAT_CALIBRATION_VERSION=expert-v1 until a calibration for the active bank has been reviewed; do not transfer old item parameters automatically.
+- The bank limits how often a learner can compete with unseen items. Add reviewed items for additional rounds. A modified bank changes its hash and creates a separate score comparison group. Earlier attempts retain their original bank, and revised versions of previously encountered items are treated as seen for ranked selection. Keep TT_CAT_CALIBRATION_VERSION=expert-v1 until a calibration for the active bank has been reviewed; do not transfer old item parameters automatically.
 
 ## Calibration
 
