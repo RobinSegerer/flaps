@@ -459,7 +459,7 @@ def render_offline():
         st.rerun()
 
 def render():
-    st.header("10 · Adaptiver Kompetenztest")
+    st.header("11 · Adaptiver Kompetenztest")
     st.caption(f"Testtheorie HS 2026 · {len(bank()[0])} Übungsitems · 5 Antwortalternativen · 20 Items pro Runde")
     mode=st.radio("Testumgebung",["Lokal üben","Kursmodus mit Supabase"],horizontal=True,key=KEY+"environment")
     if mode=="Lokal üben":
