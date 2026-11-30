@@ -7,7 +7,7 @@ import plotly.express as px
 from pathlib import Path
 from factor_modules import module_efa, module_cfa
 
-APP_VERSION = "2.0.1"
+APP_VERSION = "2.1.0"
 
 APP_DIR = Path(__file__).resolve().parent
 LOGO_PATH = APP_DIR / "flaps_logo.png"
@@ -367,6 +367,7 @@ def sidebar():
             "7 · Validität",
             "8 · Exploratorische Faktorenanalyse",
             "9 · Konfirmatorische Faktorenanalyse",
+            "10 · Adaptiver Kompetenztest",
         ],
         index=[
             "1 · Mittelwert & Varianz",
@@ -378,6 +379,7 @@ def sidebar():
             "7 · Validität",
             "8 · Exploratorische Faktorenanalyse",
             "9 · Konfirmatorische Faktorenanalyse",
+            "10 · Adaptiver Kompetenztest",
         ].index(
             st.session_state.module
             if st.session_state.module in [
@@ -390,6 +392,7 @@ def sidebar():
                 "7 · Validität",
                 "8 · Exploratorische Faktorenanalyse",
                 "9 · Konfirmatorische Faktorenanalyse",
+                "10 · Adaptiver Kompetenztest",
             ]
             else "2 · Zusammenhang zweier Variablen"
         )
@@ -3133,7 +3136,10 @@ def validity_structure():
 # Router
 # -----------------------------
 module = st.session_state.module
-if module.startswith("1"):
+if module == "10 · Adaptiver Kompetenztest":
+    from flaps_cat.module import render as render_adaptive_cat
+    render_adaptive_cat()
+elif module.startswith("1"):
     module1()
 elif module.startswith("2"):
     module2()
@@ -3155,5 +3161,5 @@ elif module.startswith("9"):
 st.divider()
 st.caption(
     f"FLAPs · Version {APP_VERSION} · Forschungs- und Lern-App für angewandte Psychometrie. "
-    "Alle Personen und Testwerte sind fiktiv."
+    "Beispieldaten in den Simulationsmodulen sind fiktiv; im Kursmodus können reale pseudonyme Antwortdaten erhoben werden."
 )
