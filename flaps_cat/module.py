@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
 
 import numpy as np
 import pandas as pd
@@ -31,8 +32,8 @@ def setting(name, default=""):
         return os.environ.get(name, default)
 
 def db(table, method="GET", payload=None, params=None, minimal=False):
-    url = setting("SUPABASE_URL").rstrip("/") + "/rest/v1/" + table
-    key = setting("SUPABASE_SERVER_KEY")
+    url = setting("SUPABASE_URL").strip().rstrip("/") + "/rest/v1/" + table
+    key = setting("SUPABASE_SERVER_KEY").strip()
     if not url.startswith("https://") or not key:
         raise RuntimeError("Supabase not configured")
     if params:
@@ -152,13 +153,24 @@ def attempts(player):
 def responses(attempt_id):
     return read_all("tt_cat_responses", {"attempt_id":"eq."+attempt_id,"order":"position.asc"})
 
+def responses_for_attempts(attempt_ids, select="*", order="attempt_id.asc,position.asc"):
+    """Bound URL length and paginate each filtered request deterministically."""
+    ids = sorted(set(attempt_ids))
+    rows = []
+    for offset in range(0, len(ids), 100):
+        chunk = ids[offset:offset+100]
+        rows.extend(read_all("tt_cat_responses", {
+            "attempt_id": "in.(" + ",".join(chunk) + ")",
+            "select": select, "order": order,
+        }))
+    return rows
+
+
 def previous_items(history, current_id=None):
-    seen = set()
-    for a in history:
-        if a["id"] != current_id:
-            seen.update(r["item_id"] for r in responses(a["id"]))
-            if a.get("pending"):
-                seen.add(a["pending"]["item_id"])
+    prior = [a for a in history if a["id"] != current_id]
+    seen = {r["item_id"] for r in responses_for_attempts(
+        [a["id"] for a in prior], select="item_id,attempt_id,position")}
+    seen.update(a["pending"]["item_id"] for a in prior if a.get("pending"))
     return seen
 
 def ranking(version, round_id, bank_hash, player):
@@ -241,14 +253,25 @@ def run_attempt(attempt, items, bank_hash, player, history):
     st.write(it["stem"])
     choice=st.radio("Eine Antwort auswählen",pending["order"],format_func=lambda k:it["options"][k],
                     index=None,key=KEY+aid+str(pending["position"])+it["item_id"])
-    if st.button("Antwort speichern",disabled=choice is None,type="primary"):
+    if st.button("Antwort speichern",disabled=choice is None,type="primary",
+                 key=f"{KEY}submit_{aid}_{pending['position']}_{it['item_id']}"):
         row={"attempt_id":aid,"item_id":it["item_id"],"position":len(rs)+1,"lecture":it["lecture"],
              "selected_key":choice,"displayed_order":pending["order"],"correct":int(choice==it["correct_key"]),
              "beta":beta[it["item_id"]],"theta_before":theta,"selection_rule":pending["rule"],
              "elapsed_seconds":max(0.,time.time()-datetime.fromisoformat(pending["presented_at"]).timestamp())}
         new_theta,new_se=estimates(rs+[row])
         row.update(theta_after=new_theta,se_after=new_se)
-        db("tt_cat_responses","POST",row,minimal=True)
+        try:
+            db("tt_cat_responses","POST",row,minimal=True)
+        except HTTPError as exc:
+            if exc.code != 409:
+                raise
+            # A repeated submit is harmless only if this exact slot already exists.
+            saved = db("tt_cat_responses", params={"attempt_id":"eq."+aid,
+                "position":"eq."+str(row["position"]), "select":"item_id"})
+            if len(saved) != 1 or saved[0]["item_id"] != row["item_id"]:
+                raise
+            # Keep the first persisted response; never overwrite an answer.
         st.rerun()
 
 def render_admin(items, bank_hash):
@@ -265,8 +288,10 @@ def render_admin(items, bank_hash):
             ats_byid={a["id"]:a for a in ats}
             rows=[{**r,**{"player_id":ats_byid[r["attempt_id"]]["player_id"],
                          "mode":ats_byid[r["attempt_id"]]["mode"]}} for r in
-                  read_all("tt_cat_responses",{"select":"attempt_id,item_id,position,lecture,correct,beta,selected_key,displayed_order,theta_before,theta_after,se_after,elapsed_seconds,selection_rule,answered_at",
-                            "order":"answered_at.asc,attempt_id.asc,position.asc"}) if r["attempt_id"] in ats_byid]
+                  responses_for_attempts(ats_byid,
+                      select="attempt_id,item_id,position,lecture,correct,beta,selected_key,displayed_order,theta_before,theta_after,se_after,elapsed_seconds,selection_rule,answered_at",
+                      order="answered_at.asc,attempt_id.asc,position.asc")]
+            rows.sort(key=lambda r: (r["answered_at"],r["attempt_id"],r["position"]))
             st.session_state[KEY+"admin_data"]=rows
             st.session_state[KEY+"calibration"]=calibrate(items,rows)
         if KEY+"calibration" in st.session_state:
@@ -306,7 +331,7 @@ def render_connected():
                 st.session_state.pop(KEY+"recovery",None); st.rerun()
         if st.button("Abmelden"):
             for k in list(st.session_state.keys()):
-                if k.startswith(KEY):
+                if k.startswith(KEY) and k != KEY+"environment":
                     del st.session_state[k]
             st.rerun()
         history=attempts(player)
@@ -340,8 +365,17 @@ def render_connected():
             st.info("Du hast diese Wettbewerbsrunde bereits absolviert.")
         ranking(version,round_id,bank_hash,player)
         render_admin(items,bank_hash)
+    except HTTPError as exc:
+        # Only disclose the status, never headers, URL parameters or error bodies.
+        if exc.code in (401, 403):
+            st.error(f"Datenbankzugriff nicht autorisiert (HTTP {exc.code}). Projekt-URL und serverseitigen Secret Key prüfen.")
+        elif exc.code == 409:
+            st.warning("Die Datenbank meldet einen Konflikt. Bitte den Test über die Übersicht erneut öffnen.")
+        else:
+            st.error(f"Der Testdienst meldet HTTP {exc.code}. Bitte erneut versuchen.")
+    except (URLError, TimeoutError):
+        st.error("Die Datenbank ist momentan nicht erreichbar. Bitte Verbindung und Projekt-URL prüfen.")
     except Exception:
-        # Do not show credentials, database details, or exception payloads to students.
         st.error("Der Testdienst ist momentan nicht verfügbar. Bitte erneut versuchen; gespeicherte Antworten bleiben erhalten.")
 
 def render_offline():
