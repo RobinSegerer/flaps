@@ -21,7 +21,9 @@ import pandas as pd
 import streamlit as st
 from flaps_cat.scoring import estimate_theta_eap
 
-BANK_PATH = Path(__file__).resolve().parents[1] / "data" / "course_items_hs26.json"
+BANK_DIR = Path(__file__).resolve().parents[1] / "data"
+BANK_PATH = BANK_DIR / "course_items_hs26_v2.json"
+LEGACY_BANK_PATH = BANK_DIR / "course_items_hs26.json"
 N_ITEMS = 20
 KEY = "tt_cat_"
 
@@ -68,9 +70,18 @@ def new_id():
 def now():
     return datetime.now(timezone.utc).isoformat()
 
-def bank():
-    raw = BANK_PATH.read_bytes()
-    return json.loads(raw), hashlib.sha256(raw).hexdigest()
+def bank(requested_hash=None):
+    for path in (BANK_PATH, LEGACY_BANK_PATH) if requested_hash else (BANK_PATH,):
+        raw = path.read_bytes()
+        bank_hash = hashlib.sha256(raw).hexdigest()
+        if requested_hash is None or bank_hash == requested_hash:
+            return json.loads(raw), bank_hash
+    raise ValueError("Itembank-Version nicht verfügbar")
+
+
+def equivalent_seen(seen):
+    """A revised five-option item is not genuinely unseen after its v1 precursor."""
+    return set(seen) | {i.replace("HS26_", "HS26B_", 1) for i in seen if i.startswith("HS26_")} | {i.replace("HS26B_", "HS26_", 1) for i in seen if i.startswith("HS26B_")}
 
 def version_config(bank_hash, items, version=None):
     version = version or setting("TT_CAT_CALIBRATION_VERSION", "expert-v1")
@@ -171,7 +182,7 @@ def previous_items(history, current_id=None):
     seen = {r["item_id"] for r in responses_for_attempts(
         [a["id"] for a in prior], select="item_id,attempt_id,position")}
     seen.update(a["pending"]["item_id"] for a in prior if a.get("pending"))
-    return seen
+    return equivalent_seen(seen)
 
 def ranking(version, round_id, bank_hash, player):
     rows = read_all("tt_cat_attempts", {"version":"eq."+version,"round_id":"eq."+round_id,
@@ -339,10 +350,20 @@ def render_connected():
         if aid:
             attempt=next((a for a in history if a["id"]==aid),None)
             if attempt:
-                run_attempt(attempt,items,bank_hash,player,history)
+                attempt_items, attempt_hash = bank(attempt["bank_hash"])
+                if attempt_hash != bank_hash:
+                    st.info("Dieser Test wird mit der ursprünglichen Itembank (vier Antwortalternativen) abgeschlossen. Neue Tests verwenden fünf Alternativen.")
+                run_attempt(attempt,attempt_items,attempt_hash,player,history)
                 return
             st.session_state.pop(KEY+"attempt",None)
         st.subheader("Test auswählen")
+        legacy_open = [a for a in history if not a["finished_at"] and a["bank_hash"] != bank_hash]
+        if legacy_open:
+            st.info("Ein früherer Test ist noch offen. Er bleibt in seiner ursprünglichen Version verfügbar.")
+            for a in legacy_open:
+                if st.button("Früheren Test fortsetzen · "+("Üben" if a["mode"]=="practice" else "Wettbewerb"),key=KEY+"legacy_"+a["id"]):
+                    st.session_state[KEY+"attempt"]=a["id"]
+                    st.rerun()
         mode=st.radio("Modus",["practice","ranked"],format_func=lambda x:"Üben (Feedback sofort)" if x=="practice" else "Wettbewerb (Feedback am Ende)")
         ongoing=next((a for a in reversed(history) if a["mode"]==mode and not a["finished_at"] and a["bank_hash"]==bank_hash and a["version"]==version and (mode=="practice" or a["round_id"]==round_id)),None)
         used_round=any(a["mode"]=="ranked" and a["round_id"]==round_id for a in history)
@@ -381,9 +402,9 @@ def render_connected():
 def render_offline():
     """No database, no persistent records, no shared leaderboard."""
     st.caption("Lokaler Übungsmodus · keine dauerhafte Speicherung und keine Bestenliste.")
-    items,_=bank()
+    items,bank_hash=bank()
     beta={i["item_id"]:float(i["b_value"]) for i in items}
-    sk=KEY+"offline"
+    sk=KEY+"offline_"+bank_hash[:12]
     if sk not in st.session_state:
         st.session_state[sk]={"responses":[],"pending":None,"best":None}
     state=st.session_state[sk]
@@ -429,7 +450,7 @@ def render_offline():
 
 def render():
     st.header("10 · Adaptiver Kompetenztest")
-    st.caption("Testtheorie HS 2026 · 10 Vorlesungen · 20 Items pro Runde")
+    st.caption("Testtheorie HS 2026 · 90 Übungsitems · 5 Antwortalternativen · 20 Items pro Runde")
     mode=st.radio("Testumgebung",["Lokal üben","Kursmodus mit Supabase"],horizontal=True,key=KEY+"environment")
     if mode=="Lokal üben":
         render_offline()
