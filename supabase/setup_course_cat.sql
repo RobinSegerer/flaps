@@ -21,7 +21,7 @@ create table public.tt_cat_responses (
   attempt_id uuid not null references public.tt_cat_attempts(id), item_id text not null,
   position int not null check(position between 1 and 20),
   lecture int not null check(lecture between 1 and 10),
-  selected_key text not null check(selected_key in ('A','B','C','D')),
+  selected_key text not null check(selected_key in ('A','B','C','D','E')),
   displayed_order jsonb not null, correct int not null check(correct in (0,1)),
   beta double precision not null, theta_before double precision not null,
   theta_after double precision not null, se_after double precision not null,
