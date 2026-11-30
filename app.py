@@ -7,7 +7,7 @@ import plotly.express as px
 from pathlib import Path
 from factor_modules import module_efa, module_cfa
 
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.1.1"
 
 APP_DIR = Path(__file__).resolve().parent
 LOGO_PATH = APP_DIR / "flaps_logo.png"
@@ -68,16 +68,13 @@ def init_state():
         st.session_state.show_formula = False
     if "show_calc" not in st.session_state:
         st.session_state.show_calc = False
-    if "ktt_rng_seed" not in st.session_state:
-        st.session_state.ktt_rng_seed = 7
-    if "ktt_results" not in st.session_state:
-        st.session_state.ktt_results = []
 
 init_state()
 
 def reset_data():
     st.session_state.data = BASE.copy()
     st.session_state.data[NUMERIC_COLS] = st.session_state.data[NUMERIC_COLS].astype(float)
+    clear_widget_keys(["m1_single_", "m1_last_transform", "m2_last_transform", "m2_single_"])
 
 def clear_widget_keys(prefixes):
     """Remove stale widget values so transformed data are not overwritten on rerun."""
@@ -86,15 +83,21 @@ def clear_widget_keys(prefixes):
             del st.session_state[key]
 
 
-def _sync_m1_selected_slider():
-    person = st.session_state.get("m1_person_dropdown")
-    if person is None:
-        return
+def _m1_slider_bounds(values, current):
+    """Include all transformed values and align the 0.5 grid to the exact current value."""
+    lo = min(0.0, float(np.min(values)))
+    hi = max(200.0, float(np.max(values)))
+    offset = current % 0.5
+    return (float(np.floor((lo-offset)/0.5)*0.5+offset),
+            float(np.ceil((hi-offset)/0.5)*0.5+offset))
+
+
+def _update_m1_value(person, key):
+    """Write back only on a genuine slider edit, never during a rerun."""
     data = st.session_state.data
-    idxs = data.index[data["Person"] == person]
-    if len(idxs):
-        value = float(data.loc[idxs[0], "Wortschatz"])
-        st.session_state[f"m1_single_{person}"] = int(round(value))
+    data.loc[data["Person"] == person, "Wortschatz"] = float(st.session_state[key])
+    st.session_state.pop("m1_last_transform", None)
+
 
 def transform_m1(operation):
     data = st.session_state.data.copy()
@@ -121,19 +124,7 @@ def transform_m1(operation):
     st.session_state.data = data
     changed = int(np.sum(~np.isclose(before.to_numpy(), data["Wortschatz"].astype(float).to_numpy())))
     st.session_state["m1_last_transform"] = (label, changed, len(data))
-    _sync_m1_selected_slider()
-
-def _sync_m2_selected_sliders():
-    person = st.session_state.get("m2_person_dropdown")
-    if person is None:
-        return
-    data = st.session_state.data
-    idxs = data.index[data["Person"] == person]
-    if not len(idxs):
-        return
-    idx = idxs[0]
-    st.session_state[f"m2_single_x_{person}"] = int(round(float(data.loc[idx, "Wortschatz"])))
-    st.session_state[f"m2_single_y_{person}"] = int(round(float(data.loc[idx, "Sprachverständnis"])))
+    clear_widget_keys(["m1_single_", "m2_last_transform"])
 
 def transform_m2(operation):
     data = st.session_state.data.copy()
@@ -164,7 +155,8 @@ def transform_m2(operation):
         changed = int(np.sum(~np.isclose(before_col.to_numpy(), data[col].astype(float).to_numpy())))
 
     st.session_state["m2_last_transform"] = (label, r_before, r_after, changed, len(data))
-    _sync_m2_selected_sliders()
+    if col == "Wortschatz" or operation == "reset":
+        clear_widget_keys(["m1_single_", "m1_last_transform"])
 
 def sample_var(x):
     return float(np.var(np.asarray(x, dtype=float), ddof=1))
@@ -196,7 +188,7 @@ def teaching_range(values, min_pad=5, frac=.12, allow_negative=False):
     """Axis range for test-score plots; starts at 0 when the teaching option is active."""
     arr = np.asarray(values, dtype=float)
     lo, hi = padded_range(arr, min_pad=min_pad, frac=frac)
-    if st.session_state.get("zero_based_axes", True) and not allow_negative:
+    if st.session_state.get("zero_based_axes", True) and not allow_negative and np.min(arr) >= 0:
         upper = max(hi, float(np.max(arr)) * 1.08, 1.0)
         return [0, upper]
     return [lo, hi]
@@ -231,20 +223,6 @@ def simulate_population_from_sample(values, n=500, seed=123):
     sd = float(np.std(x, ddof=1)) if len(x) > 1 else 1.0
     sd = max(sd, 0.1)
     return rng.normal(mu, sd, size=n)
-
-def simulate_bivariate_population(x, y, n=500, seed=123):
-    x = np.asarray(x, dtype=float)
-    y = np.asarray(y, dtype=float)
-    mx, my = np.mean(x), np.mean(y)
-    sx = max(np.std(x, ddof=1), 0.1)
-    sy = max(np.std(y, ddof=1), 0.1)
-    r = float(np.corrcoef(x, y)[0,1])
-    r = max(min(r, 0.999), -0.999)
-    cov = [[sx*sx, r*sx*sy], [r*sx*sy, sy*sy]]
-    rng = np.random.default_rng(seed)
-    sim = rng.multivariate_normal([mx, my], cov, size=n)
-    return sim[:,0], sim[:,1]
-
 
 def learning_question(text_):
     st.markdown("### Leitfrage")
@@ -347,7 +325,7 @@ def metric_row(vals):
     for c, (label, value) in zip(cols, vals):
         c.metric(label, value)
 
-def sidebar():
+def sidebar(modules):
     if LOGO_PATH.exists():
         st.sidebar.image(str(LOGO_PATH), use_container_width=True)
     else:
@@ -355,47 +333,12 @@ def sidebar():
         st.sidebar.caption("Forschungs- und Lern-App für angewandte Psychometrie")
     st.sidebar.caption(f"Version {APP_VERSION}")
 
+    labels = list(modules)
+    selected = st.session_state.get("module", labels[0])
     module = st.sidebar.radio(
-        "Modul wählen",
-        [
-            "1 · Mittelwert & Varianz",
-            "2 · Zusammenhang zweier Variablen",
-            "3 · Summenscores",
-            "4 · Klassische Testtheorie",
-            "5 · Itemanalyse",
-            "6 · Reliabilitätsschätzung",
-            "7 · Validität",
-            "8 · Exploratorische Faktorenanalyse",
-            "9 · Konfirmatorische Faktorenanalyse",
-            "10 · Adaptiver Kompetenztest",
-        ],
-        index=[
-            "1 · Mittelwert & Varianz",
-            "2 · Zusammenhang zweier Variablen",
-            "3 · Summenscores",
-            "4 · Klassische Testtheorie",
-            "5 · Itemanalyse",
-            "6 · Reliabilitätsschätzung",
-            "7 · Validität",
-            "8 · Exploratorische Faktorenanalyse",
-            "9 · Konfirmatorische Faktorenanalyse",
-            "10 · Adaptiver Kompetenztest",
-        ].index(
-            st.session_state.module
-            if st.session_state.module in [
-                "1 · Mittelwert & Varianz",
-                "2 · Zusammenhang zweier Variablen",
-                "3 · Summenscores",
-                "4 · Klassische Testtheorie",
-                "5 · Itemanalyse",
-                "6 · Reliabilitätsschätzung",
-                "7 · Validität",
-                "8 · Exploratorische Faktorenanalyse",
-                "9 · Konfirmatorische Faktorenanalyse",
-                "10 · Adaptiver Kompetenztest",
-            ]
-            else "2 · Zusammenhang zweier Variablen"
-        )
+        "Modul wählen", labels,
+        index=labels.index(selected) if selected in modules else 0,
+        key="flaps_module_navigation",
     )
     st.session_state.module = module
 
@@ -410,14 +353,10 @@ def sidebar():
     )
 
     st.sidebar.divider()
-    if st.sidebar.button("Alle Beispieldaten zurücksetzen", use_container_width=True):
-        reset_data()
-        st.rerun()
+    st.sidebar.button("Alle Beispieldaten zurücksetzen", use_container_width=True, on_click=reset_data)
 
     st.sidebar.caption("Erst vorhersagen, dann ausprobieren.")
 
-sidebar()
-df = st.session_state.data
 
 # -----------------------------
 # Module 1
@@ -438,14 +377,16 @@ def module1():
         st.markdown("### Testwert einer Person verändern")
         person = st.selectbox("Person", df["Person"], key="m1_person_dropdown")
         idx = df.index[df["Person"] == person][0]
-        current = int(round(float(df.loc[idx, "Wortschatz"])))
-
-        new_val = st.slider(
+        current = float(df.loc[idx, "Wortschatz"])
+        slider_min, slider_max = _m1_slider_bounds(df["Wortschatz"], current)
+        slider_key = f"m1_single_{person}"
+        st.slider(
             f"Wortschatzwert von {person}",
-            min_value=0.0, max_value=200.0, value=float(current), step=0.5,
-            key=f"m1_single_{person}"
+            min_value=slider_min, max_value=slider_max, value=current, step=0.5,
+            format="%.8g", key=slider_key,
+            on_change=_update_m1_value, args=(person, slider_key),
         )
-        st.session_state.data.loc[idx, "Wortschatz"] = new_val
+        st.caption(f"Aktueller Wert: {current:.12g}")
         df = st.session_state.data
 
         st.markdown("### Transformations-Labor")
@@ -535,7 +476,10 @@ def module1():
         )
         st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False, "scrollZoom": False})
         if st.session_state.get("zero_based_axes", True):
-            st.caption("Die Testwert-Achse beginnt bewusst bei 0, damit Abstände nicht durch eine abgeschnittene Skala optisch übertrieben werden.")
+            if np.min(x) < 0:
+                st.caption("Die transformierten Werte enthalten negative Zahlen. Damit keine Daten abgeschnitten werden, reicht die Achse unter 0.")
+            else:
+                st.caption("Die Testwert-Achse beginnt bewusst bei 0, damit Abstände nicht durch eine abgeschnittene Skala optisch übertrieben werden.")
 
         st.markdown("#### Wie entwickelt sich die Verteilung?")
         bw_default = max(1.5, 1.06 * max(sd, 1e-6) * (len(x) ** (-1/5)))
@@ -1128,7 +1072,7 @@ def module2_regression():
         "m2c_check"
     )
 
-def module4():
+def module_sumscores():
     version_badge()
     df = st.session_state.data
     st.title("3 · Summenscores")
@@ -1223,7 +1167,7 @@ def module4():
     ])
 
 
-def module5():
+def module_ctt():
     version_badge()
     st.title("4 · Klassische Testtheorie")
     st.subheader("Vom beobachteten Wert zu Reliabilität und Messmodellen")
@@ -1350,14 +1294,15 @@ def module5():
                 E = np.zeros(n)
             X = T + E
 
+        actual_var_e = sample_var(E)
         cov_te = covariance(T, E)
-        r_te = corr(T, E)
+        r_te = corr(T, E) if actual_var_e > 0.0 and sample_var(T) > 0.0 else np.nan
 
         metric_row([
             ("Var(T)", f"{sample_var(T):.2f}"),
-            ("Var(E)", f"{sample_var(E):.2f}"),
+            ("Var(E)", f"{actual_var_e:.2f}"),
             ("Cov(T,E)", f"{cov_te:.2f}"),
-            ("r(T,E)", f"{r_te:.3f}"),
+            ("r(T,E)", f"{r_te:.3f}" if np.isfinite(r_te) else "nicht definiert"),
             ("Var(X)", f"{sample_var(X):.2f}")
         ])
 
@@ -1411,10 +1356,14 @@ def module5():
                 "die beobachtete Verteilung wird zusammengedrückt."
             )
 
-        if abs(r_te) < 0.05:
-            st.success("✓ T und E sind praktisch unkorreliert.")
+        if actual_var_e == 0.0:
+            st.success("E ist konstant: Var(E) = 0 und Cov(T,E) = 0. Die Korrelation r(T,E) ist nicht definiert. Die Kovarianzannahme ist erfüllt.")
+        elif not np.isfinite(r_te):
+            st.info("Die Korrelation ist bei fehlender Varianz nicht definiert.")
+        elif abs(r_te) < 0.05:
+            st.success("In dieser Stichprobe sind T und E praktisch unkorreliert.")
         else:
-            st.warning("T und E hängen systematisch zusammen: Die KTT-Annahme Cov(T,E)=0 ist verletzt.")
+            st.warning("In dieser Stichprobe zeigt sich ein Zusammenhang zwischen T und E. Eine von null abweichende Stichprobenkovarianz allein beweist keine Verletzung der KTT-Annahme in der Population.")
 
         if st.session_state.show_formula:
             st.latex(r"X=T+E")
@@ -1810,19 +1759,19 @@ def module5():
 
         if same_shift and same_scale and same_error:
             model = "Parallel"
-            explanation = "Gleiche wahre Struktur und gleiche Fehlervarianz."
+            model_explanation = "Gleiche wahre Struktur und gleiche Fehlervarianz."
         elif same_shift and same_scale:
             model = "Tau-äquivalent"
-            explanation = "Gleiche wahre Struktur, aber unterschiedliche Fehlervarianzen."
+            model_explanation = "Gleiche wahre Struktur, aber unterschiedliche Fehlervarianzen."
         elif same_scale:
             model = "Essential tau-equivalent"
-            explanation = "Wahre Werte unterscheiden sich nur um eine Konstante."
+            model_explanation = "Wahre Werte unterscheiden sich nur um eine Konstante."
         else:
             model = "Kongenerisch"
-            explanation = "Dasselbe Merkmal, aber wahre Unterschiede werden unterschiedlich stark abgebildet."
+            model_explanation = "Dasselbe Merkmal, aber wahre Unterschiede werden unterschiedlich stark abgebildet."
 
         st.success(f"**Aktuelles Modell: {model}**")
-        st.write(explanation)
+        st.write(model_explanation)
 
         st.markdown("#### Aufgabe")
         st.write(
@@ -1972,7 +1921,7 @@ def part_whole_experiment():
         st.write("Verändern Sie die Testlänge und wechseln Sie zwischen dem Zufallsitem und einem Item mit Fähigkeitsbezug. Die 400 Personen bleiben dabei dieselben. Beim Zufallsitem liegt die korrigierte Trennschärfe typischerweise nahe 0. Bei kurzen Tests fällt der Eigenanteil besonders auf.")
 
 
-def module6():
+def module_item_analysis():
     version_badge()
     st.title("5 · Itemanalyse")
     st.subheader("Itemschwierigkeit und Trennschärfe")
@@ -2183,7 +2132,7 @@ def module6():
         theo_corr = theoretical_item_ability_corr(0.50, sign * rho)
         metric_row([
             ("Beobachtete Schwierigkeit p", f"{item.mean():.2f}"),
-            ("Trennschärfe", f"{sign*rho:.2f}"),
+            ("Latenter Simulationsparameter ρ", f"{sign*rho:.2f}"),
             ("Erwarteter Zusammenhang", f"{theo_corr:.2f}"),
             ("Beobachtete Trennschärfe", f"{rit:.2f}")
         ])
@@ -2479,14 +2428,6 @@ def alpha_from_covariance(matrix):
     return n / (n-1) * (1-float(np.trace(matrix))/total) if total > 1e-12 else np.nan
 
 
-def reliability_heatmap(matrix, title):
-    names = [f"Item {i+1}" for i in range(len(matrix))]
-    fig = go.Figure(go.Heatmap(z=matrix, x=names, y=names, zmin=-1, zmax=1,
-        colorscale="RdBu", reversescale=True, text=np.round(matrix, 2), texttemplate="%{text:.2f}"))
-    fig.update_layout(title=title, height=390, margin=dict(t=45, b=25))
-    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
-
-
 def reliability_length():
     learning_question("Wie viel Testlänge brauchen wir, um die Reliabilität zu erhöhen – und wann lohnt sich eine weitere Verlängerung kaum noch?")
     initial = st.slider("Reliabilität des Ausgangstests Yₐ", 0.05, 0.95, 0.60, 0.05, key="rel_sb_initial")
@@ -2586,7 +2527,7 @@ def reliability_intervals():
         fig = go.Figure()
         rows = [score_intervals(score,r,mean_score,sd,z) for r in rs]
         for label, color, centers, errors, offset in [
-            ("Messfehlerintervall um X", "#2878b5", [score]*len(rs), [z*v[0] for v in rows],0.13),
+            ("Messfehlerintervall um Y", "#2878b5", [score]*len(rs), [z*v[0] for v in rows],0.13),
             ("Schätzfehlerintervall um regressionsbasierte Schätzung", "#d97706", [v[2] for v in rows], [z*v[1] for v in rows],-0.13)]:
             fig.add_trace(go.Scatter(x=centers, y=np.arange(len(rs))+offset, mode="markers", name=label,
                 marker=dict(size=11,color=color),error_x=dict(type="data",array=errors,color=color,thickness=3),
@@ -3082,10 +3023,10 @@ def validity_structure():
     population = np.where(group[:,None]==group[None,:], within, within*rho)
     np.fill_diagonal(population,1.)
     data = np.random.default_rng(st.session_state.structure_seed).normal(size=(n,8))@np.linalg.cholesky(population).T
-    corr = np.corrcoef(data,rowvar=False)
+    item_corr = np.corrcoef(data,rowvar=False)
     ordered = st.toggle("Nach Facetten ordnen", key="structure_ordered")
     order = list(range(8)) if ordered else [0,4,1,5,2,6,3,7]
-    fig = go.Figure(go.Heatmap(z=corr[np.ix_(order,order)], x=[labels[i] for i in order],
+    fig = go.Figure(go.Heatmap(z=item_corr[np.ix_(order,order)], x=[labels[i] for i in order],
                               y=[labels[i] for i in order], zmin=-1,zmax=1, colorscale="RdBu", reversescale=True,
                               texttemplate="%{z:.2f}", colorbar=dict(title="r")))
     fig.update_layout(height=480, margin=dict(t=20,b=20), yaxis=dict(autorange="reversed"))
@@ -3100,63 +3041,62 @@ def validity_structure():
         dimensions = st.radio("Anzahl Dimensionen im Modell", [1,2], index=1, horizontal=True, key="structure_dimensions")
         assigned = np.zeros(8,dtype=int)
         correlated = False
+        valid_assignment = True
         if dimensions == 2:
             first = st.multiselect("Items der ersten Dimension (alle übrigen gehören zur zweiten)", labels, default=labels[:4], key="structure_assignment")
-            if len(first)<3 or len(first)>5:
+            if not 3 <= len(first) <= 5:
                 st.info("Für diesen einfachen Modellvergleich bitte jeder Dimension mindestens drei Items zuordnen.")
-                return
-            assigned = np.array([0 if label in first else 1 for label in labels])
-            correlated = st.checkbox("Korrelation der beiden Dimensionen frei schätzen", value=True, key="structure_correlated")
-            if not correlated:
-                st.caption("Das Modell setzt die Korrelation der Dimensionen auf 0.")
-        if st.button("Modell schätzen und Fitwerte anzeigen", key="structure_fit"):
+                valid_assignment = False
+            else:
+                assigned = np.array([0 if label in first else 1 for label in labels])
+                correlated = st.checkbox("Korrelation der beiden Dimensionen frei schätzen", value=True, key="structure_correlated")
+                if not correlated:
+                    st.caption("Das Modell setzt die Korrelation der Dimensionen auf 0.")
+        if st.button("Modell schätzen und Fitwerte anzeigen", key="structure_fit", disabled=not valid_assignment):
             try:
                 result = structure_fit(data, assigned, correlated)
             except RuntimeError as error:
                 st.error(str(error))
-                return
-            cells = st.columns(4)
-            cells[0].metric(f"χ² (df = {result['df']})",f"{result['chi2']:.2f}")
-            for cell,key in zip(cells[1:],["RMSEA","CFI","TLI"]):
-                cell.metric(key,f"{result[key]:.3f}" if np.isfinite(result[key]) else "nicht bestimmbar")
-            st.caption(f"χ²-Test: p = {result['p']:.4f}. 36 Varianzen/Kovarianzen minus {36-result['df']} freie Parameter.")
-            if dimensions==2:
-                sums = [data[:,assigned==g].sum(axis=1) for g in [0,1]]
-                c1,c2 = st.columns(2)
-                c1.metric("Korrelation der Dimensionen (Modell)", f"{result['rho']:.3f}")
-                c2.metric("Korrelation der beiden Summenskalen", f"{np.corrcoef(sums)[0,1]:.3f}")
-                st.caption("Dimensionen sind die im Modell angenommenen gemeinsamen Merkmale; Summenskalen sind die tatsächlich aufsummierten Itemwerte einschließlich Messfehler. Ihre Korrelationen sind daher nicht gleichzusetzen – das knüpft an die Attenuationskorrektur an.")
-            st.dataframe(pd.DataFrame({"Item":labels,"Inhalt":items,"Dimension":assigned+1,"Standardisierte Ladung":np.round(result['loadings'],3)}),hide_index=True,use_container_width=True)
-            if result['boundary']:
-                st.warning("Die Schätzung liegt nahe einer Grenze (sehr kleine Restvarianz oder nahezu perfekte Dimensionskorrelation). Das Modell ist dann schwer eindeutig zu interpretieren; insbesondere sind zwei fast identische Dimensionen kaum unterscheidbar.")
-            st.write("Kleinerer RMSEA und CFI/TLI näher bei 1 sprechen für bessere Passung; χ² prüft die exakten Einschränkungen und reagiert auf die Stichprobengröße. Vergleichen Sie die Modelle zusammen mit der Itembedeutung. Ein besserer Fit allein beweist keine Konstruktvalidität; wir verwenden keine starren Bestehensgrenzen.")
-            st.caption("Vorschau auf die konfirmatorische Faktorenanalyse: normaltheoretische Maximum-Likelihood-Schätzung, Faktorvarianzen auf 1 fixiert, freie Ladungen und positive Restvarianzen, keine Kreuzladungen. Die Vorzeichen werden über ein positiv ladendes Referenzitem pro Dimension orientiert. Eine Dimension: df = 20; zwei korrelierte Dimensionen: df = 19; zwei unkorrelierte Dimensionen: df = 20. Methodischer Hintergrund: https://semopy.com/syntax.html")
+            else:
+                cells = st.columns(4)
+                cells[0].metric(f"χ² (df = {result['df']})",f"{result['chi2']:.2f}")
+                for cell,key in zip(cells[1:],["RMSEA","CFI","TLI"]):
+                    cell.metric(key,f"{result[key]:.3f}" if np.isfinite(result[key]) else "nicht bestimmbar")
+                st.caption(f"χ²-Test: p = {result['p']:.4f}. 36 Varianzen/Kovarianzen minus {36-result['df']} freie Parameter.")
+                if dimensions==2:
+                    sums = [data[:,assigned==g].sum(axis=1) for g in [0,1]]
+                    c1,c2 = st.columns(2)
+                    c1.metric("Korrelation der Dimensionen (Modell)", f"{result['rho']:.3f}")
+                    c2.metric("Korrelation der beiden Summenskalen", f"{np.corrcoef(sums)[0,1]:.3f}")
+                    st.caption("Dimensionen sind die im Modell angenommenen gemeinsamen Merkmale; Summenskalen sind die tatsächlich aufsummierten Itemwerte einschließlich Messfehler. Ihre Korrelationen sind daher nicht gleichzusetzen – das knüpft an die Attenuationskorrektur an.")
+                st.dataframe(pd.DataFrame({"Item":labels,"Inhalt":items,"Dimension":assigned+1,"Standardisierte Ladung":np.round(result['loadings'],3)}),hide_index=True,use_container_width=True)
+                if result['boundary']:
+                    st.warning("Die Schätzung liegt nahe einer Grenze (sehr kleine Restvarianz oder nahezu perfekte Dimensionskorrelation). Das Modell ist dann schwer eindeutig zu interpretieren; insbesondere sind zwei fast identische Dimensionen kaum unterscheidbar.")
+                st.write("Kleinerer RMSEA und CFI/TLI näher bei 1 sprechen für bessere Passung; χ² prüft die exakten Einschränkungen und reagiert auf die Stichprobengröße. Vergleichen Sie die Modelle zusammen mit der Itembedeutung. Ein besserer Fit allein beweist keine Konstruktvalidität; wir verwenden keine starren Bestehensgrenzen.")
+                st.caption("Vorschau auf die konfirmatorische Faktorenanalyse: normaltheoretische Maximum-Likelihood-Schätzung, Faktorvarianzen auf 1 fixiert, freie Ladungen und positive Restvarianzen, keine Kreuzladungen. Die Vorzeichen werden über ein positiv ladendes Referenzitem pro Dimension orientiert. Eine Dimension: df = 20; zwei korrelierte Dimensionen: df = 19; zwei unkorrelierte Dimensionen: df = 20. Methodischer Hintergrund: https://semopy.com/syntax.html")
 
 
 # Router
 # -----------------------------
-module = st.session_state.module
-if module == "10 · Adaptiver Kompetenztest":
-    from flaps_cat.module import render as render_adaptive_cat
-    render_adaptive_cat()
-elif module.startswith("1"):
-    module1()
-elif module.startswith("2"):
-    module2()
-elif module.startswith("3"):
-    module4()
-elif module.startswith("4"):
-    module5()
-elif module.startswith("5"):
-    module6()
-elif module.startswith("6"):
-    module_reliability()
-elif module.startswith("7"):
-    module_validity()
-elif module.startswith("8"):
-    module_efa()
-elif module.startswith("9"):
-    module_cfa()
+def render_adaptive_cat():
+    from flaps_cat.module import render
+    render()
+
+
+MODULES = {
+    "1 · Mittelwert & Varianz": module1,
+    "2 · Zusammenhang zweier Variablen": module2,
+    "3 · Summenscores": module_sumscores,
+    "4 · Klassische Testtheorie": module_ctt,
+    "5 · Itemanalyse": module_item_analysis,
+    "6 · Reliabilitätsschätzung": module_reliability,
+    "7 · Validität": module_validity,
+    "8 · Exploratorische Faktorenanalyse": module_efa,
+    "9 · Konfirmatorische Faktorenanalyse": module_cfa,
+    "10 · Adaptiver Kompetenztest": render_adaptive_cat,
+}
+sidebar(MODULES)
+MODULES[st.session_state.module]()
 
 st.divider()
 st.caption(
