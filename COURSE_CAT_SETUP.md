@@ -1,6 +1,6 @@
 # Adaptives Lernen HS26 (Pilot)
 
-Open module 10, "Adaptiver Kompetenztest", in FLAPS. The nine existing modules remain unchanged. The local practice mode works without a database, with session-only scores. The separate original competence test (including its open case studies) is not copied into FLAPS. This additional mode contains 110 single-choice items with five answer alternatives, eleven per lecture, including 20 additional exercises after peer review. New attempts use course_items_hs26_v3.json. Both preceding banks (50 four-option items and 90 five-option items) remain unchanged for resuming earlier attempts.
+Open module 11, "Adaptiver Kompetenztest", in FLAPS. Module 10 is a separate IRT teaching laboratory with simulated data and no Supabase persistence. The first nine modules remain unchanged. The local practice mode works without a database, with session-only scores. The separate original competence test (including its open case studies) is not copied into FLAPS. This additional mode contains 110 single-choice items with five answer alternatives, eleven per lecture, including 20 additional exercises after peer review. New attempts use course_items_hs26_v3.json. Both preceding banks (50 four-option items and 90 five-option items) remain unchanged for resuming earlier attempts.
 The bank is a pilot draft; expert beta values are not empirical parameters.
 
 ## Setup (before exposing the course to students)
