@@ -1,0 +1,12 @@
+alter table public.tt_cat_players add column nickname text check(nickname is null or char_length(nickname) between 2 and 24), add column leaderboard_hidden boolean not null default false;
+grant update(nickname,leaderboard_hidden) on public.tt_cat_players to service_role;
+alter table public.tt_cat_attempts add column item_count int not null default 20 check(item_count between 1 and 500);
+alter table public.tt_cat_attempts drop constraint tt_cat_attempts_mode_check, add constraint tt_cat_attempts_mode_check check(mode in ('practice','ranked','calibration'));
+alter table public.tt_cat_responses drop constraint tt_cat_responses_position_check, add constraint tt_cat_responses_position_check check(position between 1 and 500);
+drop index public.tt_cat_one_ranked_per_round;
+create unique index tt_cat_one_legacy_ranked_per_round on public.tt_cat_attempts(player_id,round_id) where mode='ranked' and round_id not like '%-open-v1';
+create unique index tt_cat_one_open_new_attempt on public.tt_cat_attempts(player_id,round_id,mode) where finished_at is null and round_id like '%-open-v1';
+create table public.tt_cat_active_calibrations (bank_hash text primary key, version text not null references public.tt_cat_calibrations(version), updated_at timestamptz not null default now());
+alter table public.tt_cat_active_calibrations enable row level security;
+revoke all on public.tt_cat_active_calibrations from public,anon,authenticated;
+grant select,insert,update on public.tt_cat_active_calibrations to service_role;
