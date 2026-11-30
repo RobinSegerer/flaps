@@ -7,7 +7,7 @@ import plotly.express as px
 from pathlib import Path
 from factor_modules import module_efa, module_cfa
 
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.4.0"
 
 APP_DIR = Path(__file__).resolve().parent
 LOGO_PATH = APP_DIR / "flaps_logo.png"
@@ -334,6 +334,12 @@ def sidebar(modules):
     st.sidebar.caption(f"Version {APP_VERSION}")
 
     labels = list(modules)
+    # Preserve navigation for sessions opened before insertion of the IRT lab.
+    old_cat = "10 · Adaptiver Kompetenztest"
+    new_cat = "11 · Adaptiver Kompetenztest"
+    for key in ("module", "flaps_module_navigation"):
+        if st.session_state.get(key) == old_cat and new_cat in modules:
+            st.session_state[key] = new_cat
     selected = st.session_state.get("module", labels[0])
     module = st.sidebar.radio(
         "Modul wählen", labels,
@@ -3078,6 +3084,11 @@ def validity_structure():
 
 # Router
 # -----------------------------
+def render_irt():
+    from irt_modules import module_irt
+    module_irt()
+
+
 def render_adaptive_cat():
     from flaps_cat.module import render
     render()
@@ -3093,11 +3104,12 @@ MODULES = {
     "7 · Validität": module_validity,
     "8 · Exploratorische Faktorenanalyse": module_efa,
     "9 · Konfirmatorische Faktorenanalyse": module_cfa,
-    "10 · Adaptiver Kompetenztest": render_adaptive_cat,
+    "10 · Item-Response-Theorie": render_irt,
+    "11 · Adaptiver Kompetenztest": render_adaptive_cat,
 }
 sidebar(MODULES)
 selected_module = MODULES[st.session_state.module]
-if selected_module in (module_efa, module_cfa, render_adaptive_cat):
+if selected_module in (module_efa, module_cfa, render_irt, render_adaptive_cat):
     version_badge()
 selected_module()
 
