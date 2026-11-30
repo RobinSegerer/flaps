@@ -206,11 +206,11 @@
     "b_basis": "expert_estimate",
     "stem": "Was ist vor der Itemformulierung zu klären?",
     "options": {
-      "A": "Die empirische Trennschärfe",
-      "B": "Die Retest-Korrelation",
-      "C": "Die optimale empirische Itemreihenfolge",
-      "D": "Das intendierte Konstrukt und der Geltungsbereich",
-      "E": "Die endgültige Normtabelle"
+      "A": "Die empirische Trennschärfe der fertigen Items",
+      "B": "Die Retest-Korrelation der endgültigen Testform",
+      "C": "Die optimale empirische Reihenfolge der Items",
+      "D": "Das Zielkonstrukt und sein Geltungsbereich",
+      "E": "Die endgültige Normtabelle für die Zielgruppe"
     },
     "correct_key": "D",
     "rationale": "Testkonstruktion beginnt mit der Definition des zu erfassenden Merkmals."
@@ -800,11 +800,11 @@
     "b_basis": "expert_estimate",
     "stem": "Worauf bezieht sich Validität im modernen Verständnis primär?",
     "options": {
-      "A": "Auf die beabsichtigte Interpretation und Nutzung von Testwerten",
-      "B": "Auf die Stabilität jedes einzelnen Items",
-      "C": "Auf eine unveränderliche Eigenschaft des Testhefts",
-      "D": "Auf die Länge des Tests",
-      "E": "Auf die Übereinstimmung zweier Auswertender"
+      "A": "Die intendierte Interpretation und Nutzung von Testwerten",
+      "B": "Die zeitliche Stabilität der Antworten auf einzelne Items",
+      "C": "Eine unveränderliche Eigenschaft des Testverfahrens",
+      "D": "Die Zahl der Items und die gesamte Bearbeitungsdauer",
+      "E": "Die Übereinstimmung zwischen verschiedenen Auswertenden"
     },
     "correct_key": "A",
     "rationale": "Validitätsevidenz stützt konkrete Testwertinterpretationen und Verwendungen."
