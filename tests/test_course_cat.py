@@ -30,6 +30,25 @@ class TestCourse(unittest.TestCase):
         self.assertTrue(all(i["item_id"].replace("HS26B_", "HS26C_", 1) in current_ids for i in previous))
     def test_no_data(self):
         self.assertIsNone(calibrate(self.items,[])["parameters"])
+    def test_provisional_estimates_not_released(self):
+        items=self.items[:5]
+        rows=[{"player_id":"p","attempt_id":"a","mode":"calibration",
+               "item_id":items[0]["item_id"],"correct":1}]
+        fit=calibrate(items,rows,eligible_mode="calibration")
+        self.assertIsNone(fit["parameters"])
+        self.assertIsNotNone(fit["provisional_parameters"],fit["message"])
+        self.assertIsNotNone(fit["diagnostics"][0]["beta_provisional"])
+        self.assertIsNone(fit["diagnostics"][1]["beta_provisional"])
+        self.assertAlmostEqual(fit["provisional_parameters"][items[1]["item_id"]],items[1]["b_value"])
+
+    def test_feedback_exposure_excluded(self):
+        item=self.items[0]
+        rows=[{"player_id":"p","attempt_id":"practice","mode":"practice","item_id":item["item_id"],"correct":1},
+              {"player_id":"p","attempt_id":"cal","mode":"calibration","item_id":item["item_id"],"correct":1}]
+        fit=calibrate(self.items[:5],rows,eligible_mode="calibration")
+        self.assertEqual(fit["diagnostics"][0]["n"],0)
+        self.assertIsNone(fit["parameters"])
+
     def test_simulated_calibration(self):
         rng=np.random.default_rng(2026)
         items=self.items[:5]
