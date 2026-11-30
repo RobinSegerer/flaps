@@ -99,6 +99,8 @@ def version_config(bank_hash, items, version=None):
     if version is None:
         active = db("tt_cat_active_calibrations", params={"bank_hash":"eq."+bank_hash,"select":"version"})
         version = active[0]["version"] if active else setting("TT_CAT_CALIBRATION_VERSION", "expert-v1")
+        if version == "baseline-"+bank_hash:
+            version = "expert-v1"
     if version == "expert-v1":
         return version, {i["item_id"]: float(i["b_value"]) for i in items}
     rows = db("tt_cat_calibrations", params={"version": "eq."+version, "bank_hash": "eq."+bank_hash})
@@ -330,6 +332,77 @@ def run_attempt(attempt, items, bank_hash, player, history):
             # Keep the first persisted response; never overwrite an answer.
         st.rerun()
 
+@st.fragment(run_every="60s")
+def render_calibration_panel(items, bank_hash):
+    pw=setting("TT_CAT_ADMIN_CODE")
+    entered=st.session_state.get(KEY+"admin","")
+    if not session_player() or not pw or not hmac.compare_digest(entered,pw):
+        return
+    from flaps_cat.calibration import calibrate
+    st.subheader("Empirische Itemkalibrierung")
+    source=st.radio("Kalibrierungsstichprobe",["calibration","ranked"],format_func=lambda v:"Kalibrierungsrunden (empfohlen)" if v=="calibration" else "Erste Wettbewerbsversuche (explorativ)",key=KEY+"cal_source")
+    data_key=KEY+"admin_data_"+bank_hash+"_"+source
+    calibration_key=KEY+"calibration_"+bank_hash+"_"+source
+    st.caption("Automatische Aktualisierung beim Öffnen und alle 60 Sekunden, solange dieser Dozierendenbereich geöffnet und die Sitzung aktiv ist. Nur neue Daten lösen eine Neuschätzung aus. Die aktive Skala bleibt unverändert.")
+    st.caption("Erstbearbeitungen im ersten geeigneten Versuch je Person; keine Wiederholungen oder Übungsantworten in der Schätzung. Freigabe frühestens bei 30 Antworten pro Item, mindestens 5 richtige und 5 falsche, verbundenes Design. Diese Mindestwerte sind Pilotregeln, keine Qualitätsgarantie.")
+    force=st.button("Jetzt aktualisieren",key=KEY+"cal_refresh")
+    ats=read_all("tt_cat_attempts",{"bank_hash":"eq."+bank_hash,
+                 "select":"id,player_id,started_at,mode,finished_at,version","order":"started_at.asc,id.asc"})
+    ats_byid={a["id"]:a for a in ats}
+    rows=[{**r,"player_id":ats_byid[r["attempt_id"]]["player_id"],
+                 "mode":ats_byid[r["attempt_id"]]["mode"]} for r in
+          responses_for_attempts(ats_byid,
+              select="attempt_id,item_id,position,lecture,correct,beta,selected_key,displayed_order,theta_before,theta_after,se_after,elapsed_seconds,selection_rule,answered_at",
+              order="answered_at.asc,attempt_id.asc,position.asc")]
+    rows.sort(key=lambda r: (r["answered_at"],r["attempt_id"],r["position"]))
+    st.session_state[data_key]=rows
+    older=read_all("tt_cat_attempts",{"bank_hash":"neq."+bank_hash,"select":"id,player_id"})
+    old_byid={a["id"]:a for a in older}
+    old_rows=responses_for_attempts(old_byid,select="attempt_id,item_id,answered_at",order="answered_at.asc,attempt_id.asc,position.asc")
+    prior=[]
+    valid_ids={i["item_id"] for i in items}
+    for row in old_rows:
+        for eid in equivalent_seen({row["item_id"]}) & valid_ids:
+            prior.append({"player_id":old_byid[row["attempt_id"]]["player_id"],"attempt_id":row["attempt_id"],"item_id":eid,"mode":"archived","answered_at":row["answered_at"],"position":0})
+    fingerprint=digest(json.dumps(rows+prior,sort_keys=True,separators=(",",":")))
+    fingerprint_key=calibration_key+"_fingerprint"
+    if force or st.session_state.get(fingerprint_key)!=fingerprint or calibration_key not in st.session_state:
+        st.session_state[calibration_key]=calibrate(items,rows+prior,eligible_mode=source)
+        st.session_state[fingerprint_key]=fingerprint
+        st.session_state[calibration_key+"_updated"]=now()
+    st.caption("Letzte Neuschätzung (UTC): "+st.session_state.get(calibration_key+"_updated","–")[:19].replace("T"," "))
+    if calibration_key in st.session_state:
+        result=st.session_state[calibration_key]
+        rows=st.session_state[data_key]
+        diagnostics=pd.DataFrame(result["diagnostics"])
+        ready=(diagnostics["n"]>=30)&(diagnostics["richtig"]>=5)&(diagnostics["falsch"]>=5)
+        cols=st.columns(4)
+        cols[0].metric("Antworten (alle Modi)",len(rows))
+        cols[1].metric("Items mit Mindestdaten",f"{int(ready.sum())}/{len(items)}")
+        cols[2].metric("Kleinste Itemstichprobe",int(diagnostics["n"].min()))
+        cols[3].metric("Geeignete Personen",result.get("people",0))
+        st.progress(float(ready.mean()))
+        diagnostics["Mindestdaten erreicht"]=ready
+        st.dataframe(diagnostics,hide_index=True,use_container_width=True)
+        st.caption(result["message"])
+        st.download_button("Pseudonymisierte Antwortdaten (CSV)",pd.DataFrame(rows).to_csv(index=False).encode(),"tt_cat_responses.csv",key=KEY+"download_rows")
+        st.download_button("Itemdiagnostik (CSV)",diagnostics.to_csv(index=False).encode(),"tt_cat_diagnostics.csv",key=KEY+"download_diagnostics")
+        if rows:
+            counts=pd.DataFrame(rows).groupby(["item_id","selected_key"]).size().unstack(fill_value=0).reindex(columns=list("ABCDE"),fill_value=0)
+            with st.expander("Distraktoren: Häufigkeiten aller Modi (inkl. Wiederholungen)"):
+                st.dataframe(counts)
+        if result.get("provisional_parameters") is not None:
+            st.scatter_chart(diagnostics.dropna(subset=["beta_provisional"]),x="beta_expert",y="beta_provisional")
+        if result["parameters"] is not None:
+            st.download_button("Kandidatenparameter (JSON)",json.dumps(result["parameters"],indent=2),"candidate_beta.json",key=KEY+"download_beta")
+            reviewed=st.checkbox("Modellfit, Dimensionalität, lokale Abhängigkeit, DIF, Schätzunsicherheit und Vergleichbarkeit geprüft; Kandidaten zur Pilotierung freigeben.",key=KEY+"review_"+bank_hash+source+st.session_state[calibration_key+"_fingerprint"])
+            if st.button("Kandidaten als neue Kalibrierung speichern",disabled=not reviewed,key=KEY+"save_cal"):
+                v="pilot-"+uuid.uuid4().hex[:12]
+                db("tt_cat_calibrations","POST",{"version":v,"bank_hash":bank_hash,"parameters":result["parameters"],
+                    "diagnostics":{"items":result["diagnostics"],"message":result["message"]}},minimal=True)
+                st.success("Gespeichert: "+v)
+
+
 def render_admin(items, bank_hash):
     from flaps_cat.calibration import calibrate
     with st.expander("Dozierendenbereich · Kalibrierung und Moderation"):
@@ -352,70 +425,21 @@ def render_admin(items, bank_hash):
                 st.rerun()
         st.caption("Die Moderation entfernt den Nickname aus dem Profil und blendet den Eintrag aus. Antwortdaten bleiben für die Itemanalyse erhalten.")
         st.divider()
-        st.subheader("Empirische Itemkalibrierung")
-        source=st.radio("Kalibrierungsstichprobe",["calibration","ranked"],format_func=lambda v:"Kalibrierungsrunden (empfohlen)" if v=="calibration" else "Erste Wettbewerbsversuche (explorativ)",key=KEY+"cal_source")
-        data_key=KEY+"admin_data_"+bank_hash+"_"+source
-        calibration_key=KEY+"calibration_"+bank_hash+"_"+source
-        st.caption("Erstbearbeitungen im ersten geeigneten Versuch je Person; keine Wiederholungen oder Übungsantworten in der Schätzung. Mindestens 30 Antworten pro Item, mindestens 5 richtige und 5 falsche, verbundenes Design. Diese Mindestwerte sind Pilotregeln, keine Qualitätsgarantie.")
-        if st.button("Antwortdaten aktualisieren und Kandidaten schätzen",key=KEY+"cal_refresh"):
-            ats=read_all("tt_cat_attempts",{"bank_hash":"eq."+bank_hash,
-                         "select":"id,player_id,started_at,mode,finished_at,version","order":"started_at.asc,id.asc"})
-            ats_byid={a["id"]:a for a in ats}
-            rows=[{**r,"player_id":ats_byid[r["attempt_id"]]["player_id"],
-                         "mode":ats_byid[r["attempt_id"]]["mode"]} for r in
-                  responses_for_attempts(ats_byid,
-                      select="attempt_id,item_id,position,lecture,correct,beta,selected_key,displayed_order,theta_before,theta_after,se_after,elapsed_seconds,selection_rule,answered_at",
-                      order="answered_at.asc,attempt_id.asc,position.asc")]
-            rows.sort(key=lambda r: (r["answered_at"],r["attempt_id"],r["position"]))
-            st.session_state[data_key]=rows
-            older=read_all("tt_cat_attempts",{"bank_hash":"neq."+bank_hash,"select":"id,player_id"})
-            old_byid={a["id"]:a for a in older}
-            old_rows=responses_for_attempts(old_byid,select="attempt_id,item_id,answered_at",order="answered_at.asc,attempt_id.asc,position.asc")
-            prior=[]
-            valid_ids={i["item_id"] for i in items}
-            for row in old_rows:
-                for eid in equivalent_seen({row["item_id"]}) & valid_ids:
-                    prior.append({"player_id":old_byid[row["attempt_id"]]["player_id"],"attempt_id":row["attempt_id"],"item_id":eid,"mode":"archived","answered_at":row["answered_at"],"position":0})
-            st.session_state[calibration_key]=calibrate(items,rows+prior,eligible_mode=source)
-        if calibration_key in st.session_state:
-            result=st.session_state[calibration_key]
-            rows=st.session_state[data_key]
-            diagnostics=pd.DataFrame(result["diagnostics"])
-            ready=(diagnostics["n"]>=30)&(diagnostics["richtig"]>=5)&(diagnostics["falsch"]>=5)
-            cols=st.columns(3)
-            cols[0].metric("Antworten (alle Modi)",len(rows))
-            cols[1].metric("Items mit Mindestdaten",f"{int(ready.sum())}/{len(items)}")
-            cols[2].metric("Kleinste Itemstichprobe",int(diagnostics["n"].min()))
-            st.progress(float(ready.mean()))
-            diagnostics["Mindestdaten erreicht"]=ready
-            st.dataframe(diagnostics,hide_index=True,use_container_width=True)
-            st.caption(result["message"])
-            st.download_button("Pseudonymisierte Antwortdaten (CSV)",pd.DataFrame(rows).to_csv(index=False).encode(),"tt_cat_responses.csv",key=KEY+"download_rows")
-            st.download_button("Itemdiagnostik (CSV)",diagnostics.to_csv(index=False).encode(),"tt_cat_diagnostics.csv",key=KEY+"download_diagnostics")
-            if rows:
-                counts=pd.DataFrame(rows).groupby(["item_id","selected_key"]).size().unstack(fill_value=0).reindex(columns=list("ABCDE"),fill_value=0)
-                with st.expander("Distraktoren: Häufigkeiten aller Modi (inkl. Wiederholungen)"):
-                    st.dataframe(counts)
-            if result["parameters"] is not None:
-                st.scatter_chart(diagnostics,x="beta_expert",y="beta_candidate")
-                st.download_button("Kandidatenparameter (JSON)",json.dumps(result["parameters"],indent=2),"candidate_beta.json",key=KEY+"download_beta")
-                reviewed=st.checkbox("Modellfit, Dimensionalität, lokale Abhängigkeit, DIF, Schätzunsicherheit und Vergleichbarkeit geprüft; Kandidaten zur Pilotierung freigeben.",key=KEY+"review_"+bank_hash+source)
-                if st.button("Kandidaten als neue Kalibrierung speichern",disabled=not reviewed,key=KEY+"save_cal"):
-                    v="pilot-"+uuid.uuid4().hex[:12]
-                    db("tt_cat_calibrations","POST",{"version":v,"bank_hash":bank_hash,"parameters":result["parameters"],
-                        "diagnostics":{"items":result["diagnostics"],"message":result["message"]}},minimal=True)
-                    st.success("Gespeichert: "+v)
+        render_calibration_panel(items, bank_hash)
         st.subheader("Kalibrierung aktivieren")
         versions=read_all("tt_cat_calibrations",{"bank_hash":"eq."+bank_hash,"select":"version,created_at","order":"created_at.desc,version.asc"})
         current,_=version_config(bank_hash,items)
         st.caption("Aktive Version: "+current+". Die Umstellung erzeugt eine separate Bestenliste; offene Tests behalten ihre ursprünglichen Parameter.")
-        choices=["expert-v1"]+[v["version"] for v in versions if v["version"]!="expert-v1"]
+        choices=["expert-v1"]+[v["version"] for v in versions if v["version"]!="expert-v1" and not v["version"].startswith("baseline-")]
         chosen=st.selectbox("Freigegebene Version",choices,index=choices.index(current) if current in choices else 0,key=KEY+"activate_version_"+bank_hash)
         if st.button("Version aktivieren",disabled=chosen==current,key=KEY+"activate_cal"):
             # expert-v1 is represented by no row, or by an explicit saved baseline.
             if chosen=="expert-v1":
-                if not db("tt_cat_calibrations",params={"version":"eq.expert-v1","select":"version"}):
-                    db("tt_cat_calibrations","POST",{"version":"expert-v1","bank_hash":bank_hash,"parameters":{i["item_id"]:float(i["b_value"]) for i in items},"diagnostics":{"message":"Expert baseline"}},minimal=True)
+                # A unique per-bank baseline record avoids collisions after bank updates.
+                baseline="baseline-"+bank_hash
+                if not db("tt_cat_calibrations",params={"version":"eq."+baseline,"select":"version"}):
+                    db("tt_cat_calibrations","POST",{"version":baseline,"bank_hash":bank_hash,"parameters":{i["item_id"]:float(i["b_value"]) for i in items},"diagnostics":{"message":"Expert baseline"}},minimal=True)
+                chosen=baseline
             db("tt_cat_active_calibrations","POST",{"bank_hash":bank_hash,"version":chosen,"updated_at":now()},minimal=True,upsert=True)
             st.rerun()
 
