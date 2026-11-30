@@ -7,7 +7,7 @@ import plotly.express as px
 from pathlib import Path
 from factor_modules import module_efa, module_cfa
 
-APP_VERSION = "2.1.1"
+APP_VERSION = "2.1.2"
 
 APP_DIR = Path(__file__).resolve().parent
 LOGO_PATH = APP_DIR / "flaps_logo.png"
@@ -3096,7 +3096,10 @@ MODULES = {
     "10 · Adaptiver Kompetenztest": render_adaptive_cat,
 }
 sidebar(MODULES)
-MODULES[st.session_state.module]()
+selected_module = MODULES[st.session_state.module]
+if selected_module in (module_efa, module_cfa, render_adaptive_cat):
+    version_badge()
+selected_module()
 
 st.divider()
 st.caption(
