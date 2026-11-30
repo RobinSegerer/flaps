@@ -2,16 +2,18 @@
 import numpy as np
 from collections import defaultdict
 
-def calibrate(items, rows, min_n=30, min_outcome=5):
-    # Select a single first ranked session per person; exclude previously exposed items.
+def calibrate(items, rows, min_n=30, min_outcome=5, eligible_mode="ranked"):
+    if eligible_mode not in ("ranked","calibration"):
+        raise ValueError("Unknown calibration sample")
+    # Select a single first eligible session per person; exclude previously exposed items.
     ids=[i["item_id"] for i in items]
     index={k:j for j,k in enumerate(ids)}
     first_ranked={}
     first_seen=set()
     selected=[]
-    for r in rows:
+    for r in sorted(rows,key=lambda r:(r.get("answered_at",""),r.get("attempt_id",""),r.get("position",0))) if any("answered_at" in r for r in rows) else rows:
         pair=(r["player_id"],r["item_id"])
-        if r["mode"]=="ranked":
+        if r["mode"]==eligible_mode:
             first_ranked.setdefault(r["player_id"],r["attempt_id"])
             if first_ranked[r["player_id"]]==r["attempt_id"] and pair not in first_seen and r["item_id"] in index:
                 selected.append(r)
@@ -32,7 +34,7 @@ def calibrate(items, rows, min_n=30, min_outcome=5):
     def unavailable(message):
         return {"diagnostics":diagnostics,"parameters":None,"message":message}
     if np.any((n<min_n)|(correct<min_outcome)|((n-correct)<min_outcome)):
-        return unavailable(f"Nicht genügend Kalibrierungsdaten: je Item mindestens {min_n} Erstbearbeitungen im ersten gewerteten Test, davon mindestens {min_outcome} richtige und falsche Antworten. Diese Grenzen sind Pilotregeln, keine Validitätsgarantie.")
+        return unavailable(f"Nicht genügend Kalibrierungsdaten: je Item mindestens {min_n} Erstbearbeitungen im ersten geeigneten Test, davon mindestens {min_outcome} richtige und falsche Antworten. Diese Grenzen sind Pilotregeln, keine Validitätsgarantie.")
     # Require a connected person-item incidence design.
     adjacency=mask.astype(int).T @ mask.astype(int)
     reachable={0}
@@ -77,4 +79,4 @@ def calibrate(items, rows, min_n=30, min_outcome=5):
         d["beta_candidate"]=round(float(b[j]),4)
         d["delta"]=round(float(b[j]-original[j]),4)
     return {"diagnostics":diagnostics,"parameters":{k:float(b[j]) for j,k in enumerate(ids)},
-            "message":f"Regularisierte 1PL-MML-Kandidatenschätzung mit fixierter N(0,1)-Personenverteilung; {len(people)} Personen. Vor Freigabe Modellfit, Unsicherheit, Dimensionalität, lokale Abhängigkeit, Stichprobeneffekte und Skalenvergleich prüfen. Kein Andersen-CML-Test."}
+            "message":f"Regularisierte 1PL-MML-Kandidatenschätzung ({eligible_mode}) mit fixierter N(0,1)-Personenverteilung; {len(people)} Personen. Vor Freigabe Modellfit, Unsicherheit, Dimensionalität, lokale Abhängigkeit, Stichprobeneffekte und Skalenvergleich prüfen. Kein Andersen-CML-Test."}
