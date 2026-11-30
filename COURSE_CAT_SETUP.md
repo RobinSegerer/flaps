@@ -1,7 +1,6 @@
 # Adaptives Lernen HS26 (Pilot)
 
-Open module 10, "Adaptiver Kompetenztest", in FLAPS. The nine existing modules remain unchanged. The local practice mode works without a database, with session-only scores. The separate original competence test (including its open case studies) is not copied into FLAPS. This additional mode contains 50 new single-choice
-items based on lectures 1–10 (five per lecture, source page references in JSON).
+Open module 10, "Adaptiver Kompetenztest", in FLAPS. The nine existing modules remain unchanged. The local practice mode works without a database, with session-only scores. The separate original competence test (including its open case studies) is not copied into FLAPS. This additional mode contains 90 single-choice items with five answer alternatives, nine per lecture, including 40 independent transfer exercises. New attempts use course_items_hs26_v2.json. The original 50-item, four-option bank is kept unchanged for resuming earlier attempts.
 The bank is a pilot draft; expert beta values are not empirical parameters.
 
 ## Setup (before exposing the course to students)
@@ -9,7 +8,7 @@ The bank is a pilot draft; expert beta values are not empirical parameters.
 1. Use a dedicated Supabase project, preferably an institutionally approved EU
    region. In SQL Editor run supabase/setup_course_cat.sql once. The tables
    use a tt_cat_ prefix. Do not run destructive migrations on existing data.
-2. Deploy the flaps-adaptive-cat branch for integration testing before merging to main.
+2. Deploy main. For databases created with the earlier four-option constraint, run supabase/allow_five_options.sql once (already applied in the FLAPS project).
 3. Add these Streamlit secrets via the app settings, never commit them:
 
     SUPABASE_URL = "https://YOUR-PROJECT.supabase.co"
@@ -40,9 +39,7 @@ project containing unrelated sensitive data. No OpenAI key is needed.
   These scores are educational and provisional, not grades or validated norms.
   The fixed test length and blueprint improve comparability but cannot ensure
   validity; estimated uncertainty is still meaningful.
-- The small bank limits how often a learner can compete with unseen items. Add
-  reviewed items for additional rounds. A modified bank changes its hash and
-  creates a separate score comparison group.
+- The bank limits how often a learner can compete with unseen items. Add reviewed items for additional rounds. A modified bank changes its hash and creates a separate score comparison group. Earlier four-option attempts retain their original bank, and revised versions of previously encountered items are treated as seen for ranked selection. Keep TT_CAT_CALIBRATION_VERSION=expert-v1 until a calibration for the active bank has been reviewed; do not transfer old item parameters automatically.
 
 ## Calibration
 
