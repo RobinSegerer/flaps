@@ -6,22 +6,28 @@ from flaps_cat.calibration import calibrate
 
 class TestCourse(unittest.TestCase):
     def setUp(self):
-        self.items=json.loads((Path(__file__).resolve().parents[1]/"data/course_items_hs26_v2.json").read_text())
+        self.items=json.loads((Path(__file__).resolve().parents[1]/"data/course_items_hs26_v3.json").read_text())
     def test_bank(self):
-        self.assertEqual(len(self.items),90)
-        self.assertEqual(len({i["item_id"] for i in self.items}),90)
+        self.assertEqual(len(self.items),110)
+        self.assertEqual(len({i["item_id"] for i in self.items}),110)
         for v in range(1,11):
-            self.assertEqual(sum(i["lecture"]==v for i in self.items),9)
+            self.assertEqual(sum(i["lecture"]==v for i in self.items),11)
         for i in self.items:
             self.assertEqual(set(i["options"]),set("ABCDE"))
             self.assertIn(i["correct_key"],i["options"])
             self.assertEqual(len(set(i["options"].values())),5)
-        self.assertEqual({k:sum(i["correct_key"]==k for i in self.items) for k in "ABCDE"},dict.fromkeys("ABCDE",18))
+        self.assertEqual({k:sum(i["correct_key"]==k for i in self.items) for k in "ABCDE"},dict.fromkeys("ABCDE",22))
     def test_legacy_bank_preserved(self):
         legacy=json.loads((Path(__file__).resolve().parents[1]/"data/course_items_hs26.json").read_text())
         self.assertEqual(len(legacy),50)
         self.assertTrue(all(set(i["options"])==set("ABCD") for i in legacy))
         self.assertFalse({i["item_id"] for i in legacy}&{i["item_id"] for i in self.items})
+        previous=json.loads((Path(__file__).resolve().parents[1]/"data/course_items_hs26_v2.json").read_text())
+        self.assertEqual(len(previous),90)
+        self.assertTrue(all(set(i["options"])==set("ABCDE") for i in previous))
+        self.assertFalse({i["item_id"] for i in previous}&{i["item_id"] for i in self.items})
+        current_ids={i["item_id"] for i in self.items}
+        self.assertTrue(all(i["item_id"].replace("HS26B_", "HS26C_", 1) in current_ids for i in previous))
     def test_no_data(self):
         self.assertIsNone(calibrate(self.items,[])["parameters"])
     def test_simulated_calibration(self):
