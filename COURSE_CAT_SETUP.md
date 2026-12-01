@@ -8,7 +8,7 @@ The bank is a pilot draft; expert beta values are not empirical parameters.
 1. Use a dedicated Supabase project, preferably an institutionally approved EU
    region. In SQL Editor run supabase/setup_course_cat.sql once. The tables
    use a tt_cat_ prefix. Do not run destructive migrations on existing data.
-2. Before deploying main, run supabase/course_cat_v24.sql once after the base setup. For older four-option databases, also run supabase/allow_five_options.sql once. Both migrations have already been applied to the FLAPS project.
+2. Before deploying main, run supabase/course_cat_v24.sql once after the base setup. For older four-option databases, also run supabase/allow_five_options.sql once. Also run supabase/course_cat_delete_attempt.sql once for per-attempt deletion. All these migrations have already been applied to the FLAPS project.
 3. Add these Streamlit secrets via the app settings, never commit them:
 
     SUPABASE_URL = "https://YOUR-PROJECT.supabase.co"
@@ -43,7 +43,7 @@ project containing unrelated sensitive data. No OpenAI key is needed.
 
 ## Calibration
 
-Open the lecturer panel and enter TT_CAT_ADMIN_CODE. The dashboard refreshes
+In module 11 select Dozierendenbereich directly and enter TT_CAT_ADMIN_CODE (no participant profile required). The dashboard refreshes
 automatically every 60 seconds during the active authenticated admin session
 and whenever opened. New data trigger a regularized 1PL MML re-estimation
 using the accumulated sample; no background worker runs when the admin
@@ -67,6 +67,29 @@ The lecturer can then save and activate a new version in the app. Active
 versions are stored per bank in Supabase; no secrets edit is required.
 Each new calibration gets a separate leaderboard and existing attempts retain
 their original version. The Rasch CML test in module 10 is a separate simulation.
+
+## Live item analysis and test-data deletion
+
+Module 11 has separate Live-Itemanalyse and Dozierendenbereich entries.
+Modules 5 and 10 offer empirical course data as an alternative to simulation.
+Students use the course code or existing course session; no administration
+code or new participant profile is required. Only aggregate first-response
+statistics are displayed: item-specific results require at least 10 profiles;
+exploratory item-rest correlations require 20 eligible complete 20-item
+attempts; distractor frequencies require at least 20 responses, 10 wrong
+answers, and no nonempty cell below 3. Distractors are sorted without stable
+option labels. Wilson intervals concern proportions, not beta uncertainty.
+The displayed 1PL curves are model-implied, not empirical fit diagnostics.
+The aggregate cache expires after 60 seconds. The admin can refresh manually.
+
+Under Testdaten löschen, filter and select a single attempt, inspect its
+response count and confirm deletion. The database deletes that attempt and
+dependent responses atomically. Other attempts and the participant profile
+remain intact. The current session invalidates candidate caches and the shared
+aggregate cache. Previously saved/activated calibrations are immutable and
+must be re-estimated if deleted data influenced them. An open attempt deleted
+by an administrator cannot save further responses because its foreign key is
+no longer valid. No ordinary student has a deletion control.
 
 ## Security and deployment limitations
 
