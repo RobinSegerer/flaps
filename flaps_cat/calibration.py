@@ -1,22 +1,32 @@
 """Regularized marginal ML (1PL) candidate estimates; not automatic validation."""
 import numpy as np
 
+def select_first_responses(items, rows, eligible_mode="ranked"):
+    """Select the same eligible first exposures for diagnostics and MML."""
+    if eligible_mode not in ("ranked", "calibration", "first"):
+        raise ValueError("Unknown calibration sample")
+    valid_ids={i["item_id"] for i in items}
+    first_attempt={}
+    seen=set()
+    selected=[]
+    ordered=sorted(rows,key=lambda r:(r.get("answered_at",""),r.get("attempt_id",""),r.get("position",0))) if any("answered_at" in r for r in rows) else rows
+    for r in ordered:
+        pair=(r["player_id"],r["item_id"])
+        if r["mode"]==eligible_mode:
+            first_attempt.setdefault(r["player_id"],r["attempt_id"])
+        eligible=(r["mode"]==eligible_mode and first_attempt.get(r["player_id"])==r["attempt_id"]) or (eligible_mode=="first" and r["mode"] in ("practice","ranked","calibration"))
+        if eligible and pair not in seen and r["item_id"] in valid_ids:
+            selected.append(r)
+        seen.add(pair)
+    return selected
+
+
 def calibrate(items, rows, min_n=30, min_outcome=5, eligible_mode="ranked"):
     if eligible_mode not in ("ranked","calibration"):
         raise ValueError("Unknown calibration sample")
-    # Select a single first eligible session per person; exclude previously exposed items.
     ids=[i["item_id"] for i in items]
     index={k:j for j,k in enumerate(ids)}
-    first_ranked={}
-    first_seen=set()
-    selected=[]
-    for r in sorted(rows,key=lambda r:(r.get("answered_at",""),r.get("attempt_id",""),r.get("position",0))) if any("answered_at" in r for r in rows) else rows:
-        pair=(r["player_id"],r["item_id"])
-        if r["mode"]==eligible_mode:
-            first_ranked.setdefault(r["player_id"],r["attempt_id"])
-            if first_ranked[r["player_id"]]==r["attempt_id"] and pair not in first_seen and r["item_id"] in index:
-                selected.append(r)
-        first_seen.add(pair)
+    selected=select_first_responses(items,rows,eligible_mode)
     people=sorted({r["player_id"] for r in selected})
     by_person={p:k for k,p in enumerate(people)}
     data=np.full((len(people),len(ids)),np.nan)
