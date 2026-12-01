@@ -156,7 +156,7 @@ def clean_nickname(value):
 def login():
     st.subheader("Teilnahme")
     st.caption("Pseudonyme Teilnahme. Keine Namen, E-Mail-Adressen oder Matrikelnummern eingeben. "
-               "Antworten, Bearbeitungszeiten und Testwerte werden zur Itemanalyse gespeichert. "
+               "Antworten, Bearbeitungszeiten und Testwerte werden zur Itemanalyse gespeichert. Aggregierte Statistiken werden im Kurs angezeigt. "
                "Die Rangliste zeigt einen freiwilligen Nickname oder ein automatisch erzeugtes Pseudonym.")
     course = setting("TT_CAT_COURSE_CODE")
     if not course:
@@ -336,7 +336,7 @@ def run_attempt(attempt, items, bank_hash, player, history):
 def render_calibration_panel(items, bank_hash):
     pw=setting("TT_CAT_ADMIN_CODE")
     entered=st.session_state.get(KEY+"admin","")
-    if not session_player() or not pw or not hmac.compare_digest(entered,pw):
+    if not pw or not hmac.compare_digest(entered.encode(),pw.encode()):
         return
     from flaps_cat.calibration import calibrate
     st.subheader("Empirische Itemkalibrierung")
@@ -403,13 +403,64 @@ def render_calibration_panel(items, bank_hash):
                 st.success("Gespeichert: "+v)
 
 
+def render_attempt_deletion():
+    """Admin only: atomically delete exactly one attempt; FK cascades its responses."""
+    pw=setting("TT_CAT_ADMIN_CODE")
+    entered=st.session_state.get(KEY+"admin","")
+    if not pw or not hmac.compare_digest(entered.encode(),pw.encode()):
+        return
+    st.subheader("Testdaten löschen")
+    st.caption("Für technische Probeläufe oder versehentlich gestartete Tests. Der gewählte Durchlauf samt Antworten und Score wird gelöscht; das Benutzerprofil und andere Durchläufe bleiben erhalten.")
+    message=st.session_state.pop(KEY+"delete_message",None)
+    if message:
+        st.success(message)
+    profiles=read_all("tt_cat_players",{"select":"id,alias,nickname","order":"alias.asc"})
+    names={p["id"]:(p["nickname"] or p["alias"])+" ("+p["alias"]+")" for p in profiles}
+    rows=read_all("tt_cat_attempts",{"select":"id,player_id,mode,started_at,finished_at,item_count,score,version,bank_hash","order":"started_at.desc,id.asc"})
+    if not rows:
+        st.info("Noch keine Testdurchläufe vorhanden.")
+        return
+    query=st.text_input("Nach Nickname, Pseudonym oder Test-ID filtern",key=KEY+"delete_filter").strip().casefold()
+    labels={"practice":"Üben","ranked":"Wettbewerb","calibration":"Kalibrierung"}
+    def label(a):
+        return a["started_at"][:19].replace("T"," ")+" UTC · "+names.get(a["player_id"],"Unbekannt")+" · "+labels.get(a["mode"],a["mode"])+" · "+("beendet" if a["finished_at"] else "offen")+" · "+a["id"][:8]
+    byid={a["id"]:a for a in rows if not query or query in (label(a)+" "+a["id"]).casefold()}
+    if not byid:
+        st.info("Keine passenden Durchläufe."); return
+    selected=st.selectbox("Testdurchlauf",list(byid),format_func=lambda k:label(byid[k]),key=KEY+"delete_attempt",index=None,placeholder="Durchlauf auswählen")
+    if selected is None:
+        return
+    attempt=byid[selected]
+    n=len(responses_for_attempts([selected],select="attempt_id,position"))
+    st.write(f"**{n} gespeicherte Antworten** · {attempt['item_count']} vorgesehene Items · Version {attempt['version']}")
+    st.warning("Endgültige Löschung dieses Durchlaufs. Bereits gespeicherte bzw. aktivierte Kalibrierungen ändern sich dadurch nicht automatisch; bei Bedarf neu schätzen und aktivieren.")
+    confirmed=st.checkbox("Genau diesen Durchlauf und seine Antworten endgültig löschen",key=KEY+"delete_confirm_"+selected)
+    if st.button("Testdurchlauf löschen",disabled=not confirmed,key=KEY+"delete_button_"+selected):
+        removed=db("tt_cat_attempts","DELETE",params={"id":"eq."+str(uuid.UUID(selected)),"select":"id"})
+        if len(removed)!=1 or removed[0]["id"]!=selected:
+            st.warning("Der Durchlauf wurde nicht gefunden oder bereits gelöscht.")
+            return
+        from flaps_cat.live_analysis import load_aggregates
+        load_aggregates.clear()
+        for k in list(st.session_state.keys()):
+            if k.startswith((KEY+"calibration_",KEY+"admin_data_",KEY+"review_")):
+                st.session_state.pop(k,None)
+        if st.session_state.get(KEY+"attempt")==selected:
+            st.session_state.pop(KEY+"attempt",None)
+        st.session_state[KEY+"delete_message"]=f"Testdurchlauf und {n} zuvor gezählte Antworten gelöscht."
+        st.rerun()
+
+
 def render_admin(items, bank_hash):
     from flaps_cat.calibration import calibrate
-    with st.expander("Dozierendenbereich · Kalibrierung und Moderation"):
+    with st.expander("Dozierendenbereich · Kalibrierung, Moderation und Testdaten",expanded=st.session_state.get(KEY+"environment")=="Dozierendenbereich"):
         pw=setting("TT_CAT_ADMIN_CODE")
         entered=st.text_input("Administrationscode",type="password",key=KEY+"admin")
-        if not pw or not hmac.compare_digest(entered,pw):
+        if not pw or not hmac.compare_digest(entered.encode(),pw.encode()):
+            if entered:
+                st.error("Administrationscode ungültig.")
             return
+        render_attempt_deletion()
         st.subheader("Bestenliste moderieren")
         profiles=read_all("tt_cat_players",{"select":"id,alias,nickname,leaderboard_hidden","order":"alias.asc"})
         if profiles:
@@ -593,8 +644,22 @@ def render_offline():
 def render():
     st.header("11 · Adaptiver Kompetenztest")
     st.caption(f"Testtheorie HS 2026 · {len(bank()[0])} Übungsitems · 5 Antwortalternativen · freies Üben oder 20 Items im Wettbewerb")
-    mode=st.radio("Testumgebung",["Lokal üben","Kursmodus mit Supabase"],horizontal=True,key=KEY+"environment")
+    mode=st.radio("Bereich",["Lokal üben","Kursmodus mit Supabase","Live-Itemanalyse","Dozierendenbereich"],horizontal=True,key=KEY+"environment")
     if mode=="Lokal üben":
         render_offline()
-    else:
+    elif mode=="Kursmodus mit Supabase":
         render_connected()
+    elif mode=="Live-Itemanalyse":
+        from flaps_cat.live_analysis import render_live_analysis
+        render_live_analysis("all")
+    else:
+        st.subheader("Administration · Kalibrierung, Moderation und Testdaten")
+        st.caption("Der Administrationscode genügt; keine Anmeldung als Teilnehmer erforderlich.")
+        if not setting("SUPABASE_URL") or not setting("SUPABASE_SERVER_KEY"):
+            st.warning("Supabase-Verbindung fehlt.")
+            return
+        try:
+            items,bank_hash=bank()
+            render_admin(items,bank_hash)
+        except Exception:
+            st.error("Der Dozierendenbereich konnte momentan nicht geladen werden. Bitte erneut versuchen.")
