@@ -355,6 +355,11 @@ def cat_lab():
 
 def module_irt():
     st.title("10 · Item-Response-Theorie")
+    source=st.radio("Datenquelle",["Simulierte Beispieldaten","Empirische Daten des FLAPS-Kompetenztests"],horizontal=True,key="irt_data_source")
+    if source=="Empirische Daten des FLAPS-Kompetenztests":
+        from flaps_cat.live_analysis import render_live_analysis
+        render_live_analysis("irt")
+        return
     st.caption("IRT-Labor · fiktive Daten · keine Speicherung in Supabase")
     sections={
         "A · Itemcharakteristiken":model_lab,
