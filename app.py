@@ -7,7 +7,7 @@ import plotly.express as px
 from pathlib import Path
 from factor_modules import module_efa, module_cfa
 
-APP_VERSION = "2.5.0"
+APP_VERSION = "2.6.0"
 
 APP_DIR = Path(__file__).resolve().parent
 LOGO_PATH = APP_DIR / "flaps_logo.png"
@@ -1930,6 +1930,11 @@ def part_whole_experiment():
 def module_item_analysis():
     version_badge()
     st.title("5 · Itemanalyse")
+    source=st.radio("Datenquelle",["Simulierte Beispieldaten","Empirische Daten des FLAPS-Kompetenztests"],horizontal=True,key="m5_data_source")
+    if source=="Empirische Daten des FLAPS-Kompetenztests":
+        from flaps_cat.live_analysis import render_live_analysis
+        render_live_analysis("ctt")
+        return
     st.subheader("Itemschwierigkeit und Trennschärfe")
     st.caption(
         "Durchgehendes Beispiel: Ein Sprachtest besteht aus Wortschatz- und Sprachverständnisitems. "
