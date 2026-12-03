@@ -645,6 +645,8 @@ def render():
     st.header("11 · Adaptiver Kompetenztest")
     st.caption(f"Testtheorie HS 2026 · {len(bank()[0])} Übungsitems · 5 Antwortalternativen · freies Üben oder 20 Items im Wettbewerb")
     mode=st.radio("Bereich",["Lokal üben","Kursmodus mit Supabase","Live-Itemanalyse","Dozierendenbereich"],horizontal=True,key=KEY+"environment")
+    if mode in ("Lokal üben", "Kursmodus mit Supabase"):
+        st.info("**Hinweis zu den Testaufgaben:** Ich habe die Aufgaben und Lösungserklärungen mit Unterstützung von KI erstellt. Dabei können sich Fehler eingeschlichen haben. Bitte melde mir etwaige Fehler oder Unklarheiten, möglichst mit dem Wortlaut der betreffenden Aufgabe. – Robin Segerer")
     if mode=="Lokal üben":
         render_offline()
     elif mode=="Kursmodus mit Supabase":
