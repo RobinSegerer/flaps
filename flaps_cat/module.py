@@ -644,7 +644,7 @@ def render_offline():
 def render():
     st.header("11 · Adaptiver Kompetenztest")
     st.caption(f"Testtheorie HS 2026 · {len(bank()[0])} Übungsitems · 5 Antwortalternativen · freies Üben oder 20 Items im Wettbewerb")
-    st.warning("**Wichtige Hinweise zur Nutzung:** Ich habe die Testaufgaben und Lösungserklärungen mit Unterstützung von KI erstellt. Dabei können sich Fehler eingeschlichen haben. Bitte melde mir etwaige Fehler oder Unklarheiten, möglichst mit dem Wortlaut der betreffenden Aufgabe. Die ursprünglichen Itemschwierigkeiten (β) wurden a priori geschätzt. Die Skala ist noch nicht empirisch validiert; Fähigkeitsschätzungen, Schätzunsicherheiten und Wettbewerbsscores sind daher vorläufig zu interpretieren. Die Teilnahme ist nicht prüfungsrelevant. – Robin Segerer")
+    st.warning("**Wichtige Hinweise zur Nutzung:** Ich habe die Testaufgaben und Lösungserklärungen mit Unterstützung von KI erstellt. Dabei können sich Fehler eingeschlichen haben. Bitte melde mir etwaige Fehler oder Unklarheiten, möglichst mit dem Wortlaut der betreffenden Aufgabe. Die ursprünglichen Itemschwierigkeiten (β) wurden a priori geschätzt. Die Skala ist noch nicht empirisch validiert; Fähigkeitsschätzungen, Schätzunsicherheiten und Wettbewerbsscores sind daher vorläufig zu interpretieren. Die Teilnahme ist nicht prüfungsrelevant. – Robin")
     mode=st.radio("Bereich",["Lokal üben","Kursmodus mit Wettbewerb","Live-Itemanalyse","Dozierendenbereich"],horizontal=True,key=KEY+"environment_v2")
     if mode=="Lokal üben":
         render_offline()
