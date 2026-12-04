@@ -534,7 +534,7 @@ def render_connected():
                 st.session_state.pop(KEY+"recovery",None); st.rerun()
         if st.button("Abmelden"):
             for k in list(st.session_state.keys()):
-                if k.startswith(KEY) and k != KEY+"environment":
+                if k.startswith(KEY) and k != KEY+"environment_v2":
                     del st.session_state[k]
             st.rerun()
         history=attempts(player)
