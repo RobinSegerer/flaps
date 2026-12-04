@@ -453,7 +453,7 @@ def render_attempt_deletion():
 
 def render_admin(items, bank_hash):
     from flaps_cat.calibration import calibrate
-    with st.expander("Dozierendenbereich · Kalibrierung, Moderation und Testdaten",expanded=st.session_state.get(KEY+"environment")=="Dozierendenbereich"):
+    with st.expander("Dozierendenbereich · Kalibrierung, Moderation und Testdaten",expanded=st.session_state.get(KEY+"environment_v2")=="Dozierendenbereich"):
         pw=setting("TT_CAT_ADMIN_CODE")
         entered=st.text_input("Administrationscode",type="password",key=KEY+"admin")
         if not pw or not hmac.compare_digest(entered.encode(),pw.encode()):
@@ -499,7 +499,7 @@ def render_connected():
     st.subheader("Kursmodus · Adaptives Lernen")
     st.caption("HS 2026 · Lernplattform, keine benotete Prüfung")
     if not setting("SUPABASE_URL") or not setting("SUPABASE_SERVER_KEY"):
-        st.warning("Supabase-Verbindung fehlt. Bitte die serverseitigen Streamlit-Secrets konfigurieren.")
+        st.warning("Der Kursmodus ist momentan nicht verfügbar. Bitte informiere die Dozierenden.")
         return
     try:
         items,bank_hash=bank()
@@ -644,12 +644,11 @@ def render_offline():
 def render():
     st.header("11 · Adaptiver Kompetenztest")
     st.caption(f"Testtheorie HS 2026 · {len(bank()[0])} Übungsitems · 5 Antwortalternativen · freies Üben oder 20 Items im Wettbewerb")
-    mode=st.radio("Bereich",["Lokal üben","Kursmodus mit Supabase","Live-Itemanalyse","Dozierendenbereich"],horizontal=True,key=KEY+"environment")
-    if mode in ("Lokal üben", "Kursmodus mit Supabase"):
-        st.info("**Hinweis zu den Testaufgaben:** Ich habe die Aufgaben und Lösungserklärungen mit Unterstützung von KI erstellt. Dabei können sich Fehler eingeschlichen haben. Bitte melde mir etwaige Fehler oder Unklarheiten, möglichst mit dem Wortlaut der betreffenden Aufgabe. – Robin Segerer")
+    st.warning("**Wichtige Hinweise zur Nutzung:** Ich habe die Testaufgaben und Lösungserklärungen mit Unterstützung von KI erstellt. Dabei können sich Fehler eingeschlichen haben. Bitte melde mir etwaige Fehler oder Unklarheiten, möglichst mit dem Wortlaut der betreffenden Aufgabe. Die ursprünglichen Itemschwierigkeiten (β) wurden a priori geschätzt. Die Skala ist noch nicht empirisch validiert; Fähigkeitsschätzungen, Schätzunsicherheiten und Wettbewerbsscores sind daher vorläufig zu interpretieren. Die Teilnahme ist nicht prüfungsrelevant. – Robin Segerer")
+    mode=st.radio("Bereich",["Lokal üben","Kursmodus mit Wettbewerb","Live-Itemanalyse","Dozierendenbereich"],horizontal=True,key=KEY+"environment_v2")
     if mode=="Lokal üben":
         render_offline()
-    elif mode=="Kursmodus mit Supabase":
+    elif mode=="Kursmodus mit Wettbewerb":
         render_connected()
     elif mode=="Live-Itemanalyse":
         from flaps_cat.live_analysis import render_live_analysis
